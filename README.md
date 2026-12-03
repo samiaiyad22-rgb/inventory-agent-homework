@@ -316,7 +316,7 @@ confirmation, or suspicious instruction cannot serve as a delay override.
 
 The local replay checks the fixed disruption scenario with the explicit tool
 argument, and an isolated test exercises a generated delay that switches the
-planner from West to North. The analysis-only test attempts an order and
+planner to the alternate supplier. The analysis-only test attempts an order and
 verifies that the write guard blocks it. These scripted checks establish
 behavior for the tested inputs. Live model behavior remains to be verified
 after migration 009 is applied to the selected project.
@@ -343,9 +343,32 @@ prevent another paper order. The forecast warns of 60 unmet units if the
 200-ream receipt arrives March 12 and 140 if it arrives March 16. A separate
 lower-MOQ test verifies the warning also appears for a partial 40-ream order.
 
-The no-inbound baseline from Exercise 1 is 320 West reams for $1,802 under
-the existing catalog. The professor's 520-ream, $2,937 example uses an implied
-$25 West order fee at $5.60 per ream with free shipping. The acceptance test
-covers that pricing in a separate fixture. The repository's current West fee
-is $10 and remains unchanged, so the live baseline still uses its original
-pricing. Task 4 has no database migration.
+### Disruption pricing correction
+
+The Exercise 1 handout specifies West paper at $5.60 per ream with a
+three-day lead. It leaves West's order fee unspecified. The original seed
+in migration 002 chose $10 per order, with $20 shipping below $800. North's
+21-day effective lead rules it out before the March 15 deadline, so the
+disruption choice is West in both versions.
+
+At the March 1 baseline the last 90 days contain 1,802 paper sales. That is
+about 20.022 reams per day or 7,308.111 per year. With the default 25% holding
+rate, the annual holding cost is $1.40 per ream. In the free-shipping band,
+the planner's continuous EOQ is 323.11 with a $10 order fee and 510.89 with a
+$25 fee. It evaluates the adjacent 20-unit pack sizes and selects 320 and 520,
+respectively. The minimum needed through the deadline with safety stock is
+about 180.33 reams, so EOQ drives both proposals. West shipping is zero in
+both cases. At the old fee, 520 would cost $2,922. At $25 it costs $2,937.
+
+Migration `20261203001000_inventory_west_order_fee.sql` corrects the existing
+$10 seed catalog entry and makes future scenario resets restore the $25 fee.
+It preserves historical order pricing and leaves the reorder and planning
+formulas unchanged. At the current fixture, the migration-backed tests
+verify the 520-ream/$2,937 plan, the identical cost-tool quote and the
+database-priced draft. The upgrade test checks that a preexisting 320-ream
+draft remains at $1,802. The earlier Exercise 1 replay evidence records the
+historical result from before this correction.
+
+Apply 010 after 009 in the selected Supabase project to activate the corrected
+catalog. Do not reset the live project just to update the fee. Live application
+and a live Colab check remain outstanding.

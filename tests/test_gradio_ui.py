@@ -54,8 +54,8 @@ class DemoSession:
         elif name == "inventory_create_draft":
             data = str(uuid4())
             self.orders.append({"order_id": data, "supplier_id": "west", "status": "draft", "due_on": None,
-                                "total": "590.00", "merchandise": "560.00", "shipping_fee": "20.00",
-                                "ordering_fee": "10.00", "request_key": params["p_request_key"],
+                                "total": "605.00", "merchandise": "560.00", "shipping_fee": "20.00",
+                                "ordering_fee": "25.00", "request_key": params["p_request_key"],
                                 "lines": [{"sku": "paper", "quantity": 100, "unit_price": "5.60"}]})
         else:
             raise AssertionError(name)
@@ -93,8 +93,8 @@ def test_dashboard_refreshes_after_a_draft_and_analysis_blocks_writes():
     assert "inventory_create_draft" not in session.calls
 
     drafted = ui.send(before.browser, "Replenish paper", True)
-    assert drafted.remaining_budget == "$19,410.00"
-    assert drafted.orders == [["west", "draft", "paper × 100", "590.00", ""]]
+    assert drafted.remaining_budget == "$19,395.00"
+    assert drafted.orders == [["west", "draft", "paper × 100", "605.00", ""]]
     assert drafted.chat[-1]["content"] == "Draft created."
 
 

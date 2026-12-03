@@ -219,7 +219,7 @@ class InventoryServiceTests(TestCase):
                 {"order_id": self.client.order, "request_key": "stable"},
             )
 
-    def paper_deadline_fixture(self, on_hand, west_fee="10", moq=100):
+    def paper_deadline_fixture(self, on_hand, moq=100):
         self.client.set_stock(("paper", on_hand, 1200))
         self.client.snapshot["stock"][0]["safety_stock"] = 40
         self.client.constant_sales("paper", 20)
@@ -227,7 +227,7 @@ class InventoryServiceTests(TestCase):
             offer("paper", "5", supplier="north", lead=2, effective=21, pack=20, moq=100,
                   fee="15", shipping="25", free="1000", minimum="50", breaks=((500, "4.80"),)),
             offer("paper", "5.60", supplier="west", lead=3, pack=20, moq=moq,
-                  fee=west_fee, shipping="20", free="800", minimum="50"),
+                  fee="25", shipping="20", free="800", minimum="50"),
         ]
         self.client.snapshot["supplier_message"]["scenario"] = "disruption"
 
@@ -278,14 +278,3 @@ class InventoryServiceTests(TestCase):
         self.assertEqual(paper["planned_quantity"], 40)
         self.assertEqual(paper["deadline_unmet_units"], "20")
         self.assertIn("covers less than deadline needs", result["warnings"][0])
-
-    def test_no_inbound_disruption_preserves_baseline_and_professor_pricing(self):
-        for fee, units, cost in (("10", 320, "1802.00"), ("25", 520, "2937.00")):
-            with self.subTest(west_ordering_fee=fee):
-                self.paper_deadline_fixture(160, west_fee=fee)
-                plan = self.service.plan_orders()
-                [order] = plan["orders"]
-                self.assertEqual(order["supplier_id"], "west")
-                self.assertEqual(order["lines"][0]["quantity"], units)
-                self.assertEqual(order["total"], cost)
-                self.assertEqual(plan["warnings"], [])

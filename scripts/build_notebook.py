@@ -56,8 +56,8 @@ def build() -> dict:
     # Inventory Agent · Stage 3
 
     Run this notebook in Colab with Python 3.12, using one active notebook per project.
-    Apply the repository's Supabase migrations, including the checkpoint and existing-order
-    migrations, to your chosen project before opening a session. This notebook does not apply DDL.
+    Apply the repository's Supabase migrations through 010 to your chosen project before
+    opening a session. Migration 010 sets West's Task 4 order fee. This notebook does not apply DDL.
 
     Add five Colab Secrets with notebook access enabled. Use your own **OPENAI_API_KEY**,
     **OPENAI_MODEL**, **SUPABASE_URL**, **SUPABASE_KEY** (secret/service-role), and

@@ -41,7 +41,7 @@ class FakeData:
         if name == "inventory_existing_orders":
             data = [{
                 "order_id": self.order, "supplier_id": "west", "request_key": "disruption:west",
-                "merchandise": 560, "ordering_fee": 10, "shipping_fee": 20, "total": 590,
+                "merchandise": 560, "ordering_fee": 25, "shipping_fee": 20, "total": 605,
                 "lines": [{"sku": "paper", "quantity": 100, "unit_price": 5.60}],
                 "status": "sent" if self.sent else "draft",
             }] if self.created else []
