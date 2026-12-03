@@ -174,9 +174,10 @@ def build() -> dict:
     markdown("receive-heading", """
     ## Advance the clock and receive due simulated orders
 
-    Set a date using a sent order's recorded due date. This operator-only cell advances the
-    clock and posts due receipts in one transaction. Repeat it with the same date to check
-    that no units are received twice.
+    Set a date using a sent order's recorded due date. This operator-only cell posts
+    receipts through that date and simulates sales for each elapsed day. Sales on the
+    destination date occur on the next advance. Repeat the same date to check that
+    neither receipts nor sales are duplicated.
     """)
     code("receive-due", """
     from pprint import pprint

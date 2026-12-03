@@ -169,7 +169,9 @@ def build_gradio_ui(session):
         demo.load(lambda token: handle(ui.view, token), browser, outputs, **event)
         reset.click(lambda token, name: handle(ui.reset, token, name, notice="Scenario reset."),
                     [browser, scenario], outputs, **event)
-        advance.click(lambda token, day: handle(ui.advance, token, day, notice="Clock advanced."),
+        advance.click(lambda token, day: handle(
+            ui.advance, token, day, notice="Clock advanced. Sales and due receipts updated."
+        ),
                       [browser, requested_date], outputs, **event)
         gr.on([send.click, prompt.submit], send_message, [browser, prompt, replenish],
               [*outputs, prompt, replenish], **event)

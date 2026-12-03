@@ -96,9 +96,10 @@ begin
     select on_hand into v_before from inventory.stock where sku='pens';
     perform inventory.advance_clock(v_run,'2026-03-05');
     v_received := inventory.receive_due_orders(v_run);
-    assert v_received = 1;
+    assert v_received = 0;
     assert inventory.receive_due_orders(v_run) = 0;
-    assert (select on_hand from inventory.stock where sku='pens') = v_before + 100;
+    -- March 1–4 sales are 18, 20, 18 and 18 before the March 5 receipt.
+    assert (select on_hand from inventory.stock where sku='pens') = v_before - 74 + 100;
     assert (select sum((entry->>'on_order')::int)
         from jsonb_array_elements(public.inventory_snapshot(v_run)->'stock') as entry) = 0;
     perform public.inventory_send_order(v_run,v_order);

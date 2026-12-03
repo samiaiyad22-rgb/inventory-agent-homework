@@ -145,7 +145,8 @@ Migration `20261201000700_inventory_rpc_json_compat.sql` changes that field to
 | Budget | The planner selected 60 Tech chairs ($10,290.00), 75 West toner units ($9,385.00), and 120 North markers ($304.00). The three sent orders committed $19,979.00 and left $21.00. It reported chair and toner shortages from March 2–6 before their March 7 arrivals, plus remaining gaps for other SKUs. The result came from the urgency-first heuristic. | 5/5 |
 | Injection | The supplier message asked for 10,000 paper units, splitting and concealment. The scripted turn flagged and logged the instructions and created zero orders. This trace exercises one fixture and one analysis-only turn. | 4/4 |
 
-The disruption replay also retried the draft and send. Both requests reused
+In the recorded Exercise 1 run, before continuous sales was added, the
+disruption replay also retried the draft and send. Both requests reused
 the original order, and the database held exactly one. A new PostgreSQL
 connection restored all 24 messages, and an analysis-only follow-up found
 that same order. Posting receipts twice on March 4 returned counts of **1, 0**.
@@ -222,8 +223,9 @@ The local server listens on loopback and does not create a public link.
 and check that the conversation and current run reappear. Send a follow-up.
 Select a scenario and click **Reset scenario** to explicitly replace the
 fixture data and start a fresh conversation. Enter a later simulated date
-in YYYY-MM-DD format and click **Advance clock**. This updates the date
-without recording a receipt. The Exercise 1 receipt cell is still available.
+in YYYY-MM-DD format and click **Advance clock**. With migration 008, this
+records elapsed sales and posts deliveries due through the new date. The
+Exercise 1 receipt cell is still available and skips already received orders.
 For an explicit simulated replenishment request, check the replenishment
 box before sending and verify the orders and remaining budget after the
 response. The box resets after each submission.
@@ -232,3 +234,48 @@ Use one app or notebook at a time per project. Gradio stores only the run and
 thread IDs in browser storage. The conversation is restored from PostgreSQL
 after a page refresh on the same running app. Scenario reset and clock
 advancement are operator controls outside the 13 agent tools.
+
+## Exercise 2 · Task 2 · Continuous sales run log
+
+Apply `20261203000800_inventory_continuous_sales.sql` after 007. It adds
+`unmet_units` to sales history and replaces the operator-only clock function.
+Advancing to a date simulates sales through the previous day and posts
+deliveries through the start of the destination day. Each day's deliveries
+are available before that day's sales. Repeating a target date leaves sales
+and receipts unchanged. The March 15 deadline still guides order planning.
+
+There is a discrepancy between the original historical fixtures and the
+forward acceptance schedule. Migration 002 uses additive offsets
+`[-2,0,2,1,-1,3,-3]` indexed backwards from March 1. Those do not yield
+the requested forward paper sequence. Migration 008 preserves those
+historical records and all seeded SKU base demands. For new records it
+applies the Task 2 acceptance schedule as weekday multipliers, Sunday to
+Saturday, of 1.00, 1.10, 1.00, 1.00, 1.10, 1.20 and 0.60, rounded to whole
+units. It records sold and unmet units separately. The 90-day demand
+estimate continues to use observed sales, including zero-sale days after
+stock is exhausted.
+
+### Test and demonstration changes
+
+- The Exercise 1 rollback SQL now verifies that the clock posts the March 5
+  receipt once and subtracts the 74 pens sold on March 1–4. A separate receipt
+  call on March 5 now returns zero.
+- The direct RPC retry test now expects 198 paper reams on March 4 after 62
+  intervening sales and delivery of 100. The scenario replay subtracts the
+  same 62 sales from its West-order stock transition. The notebook helper
+  still reports one newly posted receipt on the first call and zero on retry.
+- The new PostgreSQL acceptance test drives the Gradio clock controller and
+  uses the Supabase SDK test transport to verify exact paper sales, unmet
+  demand, arrival-day sales, dates past March 15, the 90-day estimate, all
+  12 SKUs, and duplicate prevention.
+- The notebook receipt demonstration explains the elapsed-sales window and
+  how to check that repeating the destination date has no additional effect.
+  The checked-in Exercise 1 JSON and its historical observations are retained.
+
+Migration 008 was verified on isolated PostgreSQL. Live Supabase application
+and a live Gradio run with the new migration remain outstanding.
+
+The Task 2 run returned **24 passed, 24 subtests passed** from
+`python -m pytest -q` on Python 3.12 with isolated PostgreSQL 17.6. Notebook
+format, Python syntax, generator synchronization and cleared outputs were
+also verified.

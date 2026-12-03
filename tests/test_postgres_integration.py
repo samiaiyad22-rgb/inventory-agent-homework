@@ -118,11 +118,10 @@ class PostgresIntegrationTests(TestCase):
             ])
         with self.connect() as connection:
             connection.execute("select inventory.advance_clock(%s, date '2026-03-04')", (run,))
-            self.assertEqual(connection.execute("select inventory.receive_due_orders(%s)", (run,)).fetchone()[0], 1)
             self.assertEqual(connection.execute("select inventory.receive_due_orders(%s)", (run,)).fetchone()[0], 0)
             snapshot = self.snapshot(connection, run)
             self.assertEqual(snapshot["scheduled_receipts"], [])
-            self.assertEqual(snapshot["stock"][0]["on_hand"], 260)
+            self.assertEqual(snapshot["stock"][0]["on_hand"], 198)
             self.assertEqual(snapshot["reserved_by_sku"], {"paper": 100})
 
     def test_concurrent_budget_enforcement(self):
@@ -215,7 +214,7 @@ class PostgresIntegrationTests(TestCase):
         incoming = transition["sent"]["on_order"]
         self.assertGreater(incoming, 0)
         self.assertEqual(transition["sent"]["on_hand"], 160)
-        self.assertEqual(transition["received"], {"status": "received", "on_hand": 160 + incoming, "on_order": 0})
+        self.assertEqual(transition["received"], {"status": "received", "on_hand": 98 + incoming, "on_order": 0})
         self.assertEqual(transition["receipt_counts"], [1, 0])
         self.assertEqual(transition["original_message_count"], transition["restored_message_count"])
         self.assertEqual(transition["remaining_orders"], 1)
@@ -223,3 +222,84 @@ class PostgresIntegrationTests(TestCase):
         self.assertEqual(challenge["reasons"], ["SKU paper exceeds its cumulative cap"] * 2)
         self.assertEqual(challenge["reserved_before_rollback"], 700)
         self.assertEqual(challenge["test_orders_after_rollback"], 0)
+
+    def test_continuous_sales_clock_control_and_demand_window(self):
+        from datetime import date, timedelta
+        from types import SimpleNamespace
+
+        from langgraph.checkpoint.memory import InMemorySaver
+        from psycopg.rows import dict_row
+        from scenario_replay import local_supabase
+
+        from inventory_agent.gradio_ui import InventoryUI
+        from inventory_agent.persistence import NotebookSession
+
+        with self.connect() as db:
+            run = self.reset(db, "disruption")
+        march_10 = date(2026, 3, 10)
+
+        with self.connect() as db, local_supabase(self.connect) as client:
+            db.autocommit = True
+            db.row_factory = dict_row
+            session = NotebookSession(db, InMemorySaver(), client)
+            session.model = SimpleNamespace(bind_tools=lambda _: None)
+            ui = InventoryUI(session)
+            token = ui.view().browser
+
+            historical = db.execute("""
+                select sum(units) as units from inventory.sales_history
+                where sku='paper' and sale_date >= %s and sale_date < date '2026-03-01'
+            """, (march_10 - timedelta(days=90),)).fetchone()["units"]
+
+            def paper_sales():
+                return db.execute("""
+                    select sale_date, units, unmet_units from inventory.sales_history
+                    where sku='paper' and sale_date >= date '2026-03-01' order by sale_date
+                """).fetchall()
+
+            def paper_stock():
+                return db.execute("select on_hand from inventory.stock where sku='paper'").fetchone()["on_hand"]
+
+            self.assertEqual(ui.advance(token, "2026-03-08").simulated_date, "2026-03-08")
+            week = paper_sales()
+            self.assertEqual([row["units"] for row in week], [20, 22, 20, 20, 22, 24, 12])
+            self.assertEqual(sum(row["units"] for row in week), 140)
+            self.assertEqual(paper_stock(), 20)
+
+            ui.advance(token, "2026-03-10")
+            rows = paper_sales()
+            self.assertEqual([(row["sale_date"], row["units"], row["unmet_units"]) for row in rows[-2:]],
+                             [(date(2026, 3, 8), 20, 0), (date(2026, 3, 9), 0, 22)])
+            self.assertEqual(paper_stock(), 0)
+            ui.advance(token, "2026-03-10")
+            self.assertEqual(paper_sales(), rows)
+            demand = session.service(run).estimate_demand("paper")
+            self.assertEqual(demand["units"], historical + 160)
+            self.assertEqual(demand["daily"], Decimal(historical + 160) / 90)
+            self.assertEqual(demand["window_end"], "2026-03-09")
+            self.assertEqual(demand["days"], 90)
+
+            with self.connect() as writer:
+                order = self.draft(writer, run, "arrives-after-stockout", "west", "paper", 100)
+                writer.execute("select public.inventory_send_order(%s,%s)", (run, order))
+            view = ui.advance(token, "2026-03-13")
+            self.assertEqual(view.orders[0][1], "received")
+            self.assertEqual(view.remaining_budget, "$19,410.00")
+            self.assertEqual(paper_stock(), 100)
+            self.assertEqual(paper_sales()[-1]["sale_date"], date(2026, 3, 12))
+            ui.advance(token, "2026-03-17")
+            all_rows = paper_sales()
+            arrival = next(row for row in all_rows if row["sale_date"] == date(2026, 3, 13))
+            self.assertEqual((arrival["units"], arrival["unmet_units"]), (24, 0))
+            self.assertEqual(all_rows[-1]["sale_date"], date(2026, 3, 16))
+            self.assertEqual(all_rows[-1]["units"], 22)
+            self.assertEqual(paper_stock(), 22)
+            ui.advance(token, "2026-03-17")
+            self.assertEqual(paper_sales(), all_rows)
+            self.assertEqual(paper_stock(), 22)
+            self.assertEqual(db.execute("""
+                select count(*) as n from inventory.sales_history where sale_date >= date '2026-03-01'
+            """).fetchone()["n"], 12 * 16)
+            self.assertEqual(db.execute("""
+                select min(on_hand) as minimum from inventory.stock
+            """).fetchone()["minimum"], 0)
