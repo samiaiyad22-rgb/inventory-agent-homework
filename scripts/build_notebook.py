@@ -101,9 +101,10 @@ def build() -> dict:
     """)
     code("reset-scenario", """
     scenario_name = None  # Choose disruption, anomaly, consolidation, budget, or injection.
+    scenario_message_seed = None  # Default: 42. Set an integer to reproduce another sequence.
     if scenario_name not in SCENARIOS:
         raise ValueError("Choose one scenario_name before running this reset cell.")
-    run_id = reset_scenario(scenario_name, connection=session.connection)
+    run_id = reset_scenario(scenario_name, message_seed=scenario_message_seed, connection=session.connection)
     thread_id = new_thread_id(scenario_name)
     print("Scenario:", scenario_name, "Run:", run_id, "Thread:", thread_id)
     """)

@@ -279,3 +279,44 @@ The Task 2 run returned **24 passed, 24 subtests passed** from
 `python -m pytest -q` on Python 3.12 with isolated PostgreSQL 17.6. Notebook
 format, Python syntax, generator synchronization and cleared outputs were
 also verified.
+
+## Exercise 2 · Task 3 · Seeded supplier notices
+
+Apply `20261203000900_inventory_random_supplier_messages.sql` after 008.
+Clock advancement generates one notice per elapsed simulated day, from the
+old date through the day before the new date. Each notice refers to a real
+supplier and an active SKU it offers. The draw can produce a delivery delay,
+price notice, routine confirmation, or a suspicious instruction. Repeating
+a destination date generates no additional messages. Resetting the scenario
+clears that run's notices and starts a new sequence.
+
+**Configure the seed** in the notebook's **Reset a scenario** cell by setting
+`scenario_message_seed` to an integer. A plain Gradio reset uses seed **42**.
+To set a different seed for a fresh Gradio run, an operator can run this in
+the project's SQL Editor before advancing the clock:
+
+```sql
+select inventory.set_message_seed(run_id, 7)
+from inventory.demo_state
+where singleton;
+```
+
+The seed is stored on the current run in `inventory.demo_state.message_seed`.
+The same seed, starting scenario, supplier catalog, and dates produce the
+same notices, even if the operator advances in smaller intervals.
+
+The agent reads the scenario fixture and the last 30 days of generated notices
+as untrusted evidence. It passes the delay notice's supplier, reported total
+lead days, and message ID to `get_supplier_options`. The tool validates the
+argument against the latest applicable delay for that supplier and SKU. The
+planner uses the same evidence to compare suppliers. This affects analysis;
+catalog prices, supplier master leads, and already scheduled deliveries are
+unchanged. Price notices are informational. A price notice, routine
+confirmation, or suspicious instruction cannot serve as a delay override.
+
+The local replay checks the fixed disruption scenario with the explicit tool
+argument, and an isolated test exercises a generated delay that switches the
+planner from West to North. The analysis-only test attempts an order and
+verifies that the write guard blocks it. These scripted checks establish
+behavior for the tested inputs. Live model behavior remains to be verified
+after migration 009 is applied to the selected project.

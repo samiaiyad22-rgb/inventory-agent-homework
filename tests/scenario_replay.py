@@ -106,7 +106,10 @@ def log(note):
 
 def disruption_script():
     [message] = yield "get_supplier_messages", {}
-    offers = yield "get_supplier_options", {"sku": "paper"}
+    offers = yield "get_supplier_options", {"sku": "paper", "lead_time_override": {
+        "supplier_id": message["supplier_id"], "lead_days": message["reported_lead_days"],
+        "message_id": message["message_id"],
+    }}
     plan = yield "plan_orders", {}
     [basket] = plan["orders"]
     chosen = next(offer for offer in offers if offer["supplier_id"] == basket["supplier_id"])

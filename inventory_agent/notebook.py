@@ -20,12 +20,15 @@ def _operator_connection():
         raise RuntimeError("Could not connect to the operator database") from None
 
 
-def reset_scenario(scenario: Scenario, *, connection=None) -> UUID:
+def reset_scenario(scenario: Scenario, *, message_seed: int | None = None, connection=None) -> UUID:
     """Reset the demo fixtures and return a new run UUID using the operator's database role."""
     scope = nullcontext(connection) if connection is not None else _operator_connection()
     with scope as db, db.transaction():
         row = db.execute("select inventory.reset_demo(%s) as run_id", (scenario,)).fetchone()
-        return row["run_id"] if isinstance(row, dict) else row[0]
+        run_id = row["run_id"] if isinstance(row, dict) else row[0]
+        if message_seed is not None:
+            db.execute("select inventory.set_message_seed(%s, %s)", (run_id, message_seed))
+        return run_id
 
 
 def advance_clock(run_id: UUID | str, advance_to: date, *, connection) -> None:

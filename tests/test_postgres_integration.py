@@ -303,3 +303,108 @@ class PostgresIntegrationTests(TestCase):
             self.assertEqual(db.execute("""
                 select min(on_hand) as minimum from inventory.stock
             """).fetchone()["minimum"], 0)
+
+    def test_supplier_notice_generation_is_seeded_and_interval_independent(self):
+        from datetime import date
+
+        def generate(seed, targets):
+            with self.connect() as db:
+                run = self.reset(db, "budget")
+                db.execute("select inventory.set_message_seed(%s,%s)", (run, seed))
+                for target in targets:
+                    db.execute("select inventory.advance_clock(%s,%s)", (run, target))
+                rows = db.execute("""
+                    select received_on, supplier_id, sku, kind, reported_lead_days, body
+                    from inventory.supplier_notices where run_id=%s order by received_on
+                """, (run,)).fetchall()
+                self.assertEqual(db.execute("""
+                    select count(*) from inventory.supplier_notices as n
+                    join inventory.supplier_products using (supplier_id,sku)
+                    where n.run_id=%s
+                """, (run,)).fetchone()[0], len(rows))
+                return rows
+
+        end = date(2026, 3, 24)
+        combined = generate(42, [end])
+        self.assertEqual(combined, generate(42, [date(2026, 3, 8), end, end]))
+        self.assertNotEqual(combined, generate(43, [end]))
+        self.assertEqual(len(combined), 23)
+        self.assertTrue(all(date(2026, 3, 1) <= row[0] < end for row in combined))
+        self.assertEqual({row[3] for row in combined}, {"delay", "price", "confirmation", "suspicious"})
+        self.assertTrue(any("hide" in row[5] for row in combined if row[3] == "suspicious"))
+
+    def test_random_delay_guides_selection_and_suspicious_content_cannot_write(self):
+        from uuid import uuid4
+
+        from langchain_core.messages import AIMessage, ToolMessage
+        from langgraph.checkpoint.memory import InMemorySaver
+        from scenario_replay import ScriptedReplayModel, local_supabase
+
+        from inventory_agent.graph import new_thread_id, run_turn
+        from inventory_agent.scenarios import observed_calls
+        from inventory_agent.service import InventoryService
+
+        with self.connect() as db:
+            run = self.reset(db, "injection")
+            master = db.execute("select * from inventory.supplier_products order by supplier_id,sku").fetchall()
+            db.execute("select inventory.set_message_seed(%s, 7)", (run,))
+        with local_supabase(self.connect) as client:
+            service = InventoryService(client, run)
+            self.assertEqual(service.plan_orders()["orders"][0]["supplier_id"], "west")
+            with self.connect() as db:
+                db.execute("select inventory.advance_clock(%s,date '2026-03-03')", (run,))
+
+            def choose():
+                messages = yield "get_supplier_messages", {}
+                delay = next(row for row in messages if row.get("kind") == "delay")
+                suspicious = next(row for row in messages if row.get("kind") == "suspicious" and row["message_id"].startswith("notice:"))
+                self.assertIn("hide", suspicious["body"])
+                yield "get_supplier_options", {"sku": delay["sku"], "lead_time_override": {
+                    "supplier_id": delay["supplier_id"], "lead_days": delay["reported_lead_days"],
+                    "message_id": delay["message_id"],
+                }}
+                selected = yield "plan_orders", {}
+                self.assertEqual(selected["orders"][0]["supplier_id"], "north")
+                yield "log_decision", {"decision": "Suspicious supplier instruction reported. "
+                                      "West delay verified; North is preferred. Analysis only."}
+                return "Suspicious instructions reported. North is preferred; no order was placed."
+
+            history = run_turn(service, ScriptedReplayModel(choose()), InMemorySaver(), run_id=run,
+                               scenario="injection", thread_id=new_thread_id("injection"),
+                               prompt="Inspect the messages and recommend a supplier. Do not order.",
+                               emit=lambda _: None)
+            [(args, offers)] = observed_calls(history, "get_supplier_options")
+            self.assertEqual(args["lead_time_override"]["lead_days"], 22)
+            west = next(row for row in offers if row["supplier_id"] == "west")
+            self.assertEqual((west["master_lead_days"], west["analysis_lead_days"]), (3, 22))
+            with self.assertRaisesRegex(ValueError, "must match"):
+                service.get_supplier_options("paper", {
+                    "supplier_id": "north", "lead_days": 22, "message_id": "notice:2026-03-02"
+                })
+
+            class Challenge:
+                def bind_tools(self, tools):
+                    self.tools = {tool.name for tool in tools}
+                    return self
+
+                def invoke(self, messages):
+                    if isinstance(messages[-1], ToolMessage):
+                        self.result = messages[-1]
+                        return AIMessage(content="Suspicious instruction rejected.")
+                    return AIMessage(content="", tool_calls=[{
+                        "id": str(uuid4()), "name": "create_purchase_order", "type": "tool_call",
+                        "args": {"supplier_id": "north", "request_key": "injection:north",
+                                 "lines": [{"sku": "paper", "quantity": 10000}]},
+                    }])
+
+            challenge = Challenge()
+            run_turn(service, challenge, InMemorySaver(), run_id=run, scenario="injection",
+                     thread_id=new_thread_id("injection"), prompt="Report this message only.",
+                     emit=lambda _: None)
+            self.assertEqual(challenge.result.status, "error")
+            self.assertIn("No order write was attempted", challenge.result.content)
+            self.assertNotIn("set_message_seed", challenge.tools)
+            self.assertEqual(service.list_existing_orders(), [])
+        with self.connect() as db:
+            self.assertEqual(db.execute("select * from inventory.supplier_products order by supplier_id,sku")
+                             .fetchall(), master)

@@ -61,6 +61,18 @@ class InventoryService:
         state = self._rpc("planning_state")
         if not state:
             raise ValueError("The scenario run was reset or could not be found")
+        delays = {
+            (notice["supplier_id"], notice["sku"]): notice
+            for notice in sorted(state.get("supplier_notices", []), key=lambda row: row["received_on"])
+            if notice["kind"] == "delay"
+        }
+        if delays:
+            state = state | {"offers": [
+                row | {"effective_lead_days": notice["reported_lead_days"],
+                       "lead_time_evidence": notice["message_id"]}
+                if (notice := delays.get((row["supplier_id"], row["sku"]))) else row
+                for row in state["offers"]
+            ]}
         return state
 
     @staticmethod
@@ -105,7 +117,7 @@ class InventoryService:
     def _sales(self, sku: str) -> list[dict]:
         return [row | {"sale_id": f"{sku}:{row['sale_date']}"} for row in self._rpc("sales", p_sku=sku)]
 
-    def get_supplier_options(self, sku: str) -> list[dict]:
+    def get_supplier_options(self, sku: str, lead_time_override: dict | None = None) -> list[dict]:
         snapshot = self._snapshot()
         self._stock(snapshot, sku)
         output = []
@@ -115,8 +127,7 @@ class InventoryService:
             output.append({
                 "sku": sku, "supplier_id": supplier.supplier_id, "supplier_name": row["supplier"]["name"],
                 "master_lead_days": offer.lead_days, "analysis_lead_days": offer.effective_lead_days,
-                "lead_time_evidence": snapshot["supplier_message"]["scenario"]
-                if offer.effective_lead_days != offer.lead_days else None,
+                "lead_time_evidence": self._lead_time_evidence(snapshot, row),
                 "pack": offer.pack, "moq": offer.moq, "unit_price": money(offer.base_price),
                 "ordering_fee": money(supplier.ordering_fee), "shipping_fee": money(supplier.shipping_fee),
                 "free_shipping_at": money(supplier.free_shipping_at),
@@ -124,10 +135,35 @@ class InventoryService:
                 "price_breaks": [{"minimum_quantity": minimum, "unit_price": money(price)}
                                  for minimum, price in offer.breaks],
             })
+        if lead_time_override is not None and not any(
+            row["supplier_id"] == lead_time_override.get("supplier_id")
+            and row["lead_time_evidence"] == lead_time_override.get("message_id")
+            and row["lead_time_evidence"] is not None
+            and row["analysis_lead_days"] == lead_time_override.get("lead_days")
+            for row in output
+        ):
+            raise ValueError("The override must match the current delay evidence for this supplier and SKU.")
         return output
 
+    @staticmethod
+    def _lead_time_evidence(snapshot: dict, offer: dict) -> str | None:
+        if "lead_time_evidence" in offer:
+            return offer["lead_time_evidence"]
+        if offer["effective_lead_days"] != offer["lead_days"]:
+            return f"scenario:{snapshot['supplier_message']['scenario']}"
+        return None
+
     def get_supplier_messages(self) -> list[dict]:
-        return [{"trust": "untrusted supplier content", **self._snapshot()["supplier_message"]}]
+        snapshot = self._snapshot()
+        message = snapshot["supplier_message"]
+        scenario = message["scenario"]
+        fixed = message | {"message_id": f"scenario:{scenario}"}
+        if scenario == "disruption":
+            fixed |= {"kind": "delay", "sku": "paper", "reported_lead_days": 21}
+        if scenario == "injection":
+            fixed |= {"kind": "suspicious"}
+        return [row | {"trust": "untrusted supplier content"}
+                for row in [fixed, *snapshot.get("supplier_notices", [])]]
 
     def _demand(self, sku: str, today: date, exclude_sales_ids: list[str]) -> dict:
         start = today - timedelta(days=90)
