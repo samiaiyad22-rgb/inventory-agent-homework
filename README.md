@@ -1,2 +1,203 @@
 # inventory-agent-homework
 Inventory Agent – LangGraph and Supabase Homework
+
+## Stage 1 · Database
+
+The migrations set up two private schemas. `inventory` contains the fixtures,
+scenario state and orders. `inventory_checkpoints` contains the PostgresSaver
+3.2.1 schema with upstream migration versions 0–9 already recorded.
+
+### Supabase migration record
+
+Migration 001 was manually applied in the Supabase SQL Editor and verified
+by the project owner with 11 inventory tables and RLS enabled on all 11.
+The dashboard audit found both exercise schemas, four checkpoint tables,
+eight public inventory RPCs, and the final planning-RPC compatibility change
+from migration 007. The dashboard showed no tracked migration entries, and MCP
+could not list migration history. The observed objects support manual
+deployment, with no server migration versions available to record.
+
+| Local migration | Deployment evidence |
+| --- | --- |
+| `20261201000100_inventory_schema.sql` | Manual application confirmed by the project owner |
+| `20261201000200_inventory_fixtures.sql` | Fixture load not independently rechecked |
+| `20261201000300_inventory_rpcs.sql` | Public inventory RPCs observed |
+| `20261201000400_inventory_checkpoints.sql` | Four checkpoint tables observed |
+| `20261201000500_inventory_planning_state.sql` | Planning RPC observed |
+| `20261201000600_inventory_existing_orders.sql` | Existing-orders RPC observed |
+| `20261201000700_inventory_rpc_json_compat.sql` | Supplier-message response change observed |
+
+### Database interface
+
+The service-role RPCs are `inventory_snapshot`, `inventory_sales`,
+`inventory_get_order`, `inventory_create_draft`, `inventory_send_order`,
+and `inventory_record_decision`. The snapshot includes the current scenario
+message, active stock, trusted supplier terms and budget committed. Drafts
+reserve budget and SKU capacity. A send is a simulated status change.
+Only sent, unreceived lines contribute to `on_order`. The deadline is a
+planning input, and the order response reports the resulting due date.
+
+The database operator can call `inventory.reset_demo(scenario)` to restore
+fixtures and get a fresh run UUID. Pass that UUID to the RPCs and use a fresh
+checkpoint thread identifier for each independent run. The operator can
+advance the simulated date with `inventory.advance_clock(run_id, date)` and
+post due receipts with `inventory.receive_due_orders(run_id)`. The checkpoint
+schema is excluded from fixture resets. Use the checkpoint schema as the
+checkpoint connection's search path and verify versions 0–9 during setup.
+
+### Verification
+
+Run `supabase/tests/stage1.sql` as the database operator on the migrated demo.
+It wraps all test activity in a transaction and rolls back, including scenario
+resets and any draft, send or receipt. It checks fixture counts, RLS, privileges,
+indexes, pricing, idempotency, and rejected orders. The same checks passed in
+local PostgreSQL via PGlite. The live Security Advisor showed zero errors and two warnings for execution
+privileges on `public.rls_auto_enable()`, which is outside these migrations.
+
+## Stage 2 · Python tools
+
+Install the pinned dependencies in a Python 3.12 environment. After the Stage 1
+migrations, the Python service requires
+`supabase/migrations/20261201000500_inventory_planning_state.sql`. It adds a
+service-role-only read RPC for scheduled receipts and cumulative reservations.
+The migration was tested locally. See the migration record for live evidence.
+
+Set `SUPABASE_URL` and `SUPABASE_KEY` in the environment or Colab Secrets for your
+selected project. The key must be able to invoke the service-role RPCs. To reset
+scenarios or advance the simulated clock and receive orders, set
+`INVENTORY_OPERATOR_DATABASE_URL` separately for the database operator.
+
+```python
+from inventory_agent.notebook import reset_scenario
+from inventory_agent.service import InventoryService
+from inventory_agent.tools import build_tools
+
+run_id = reset_scenario("disruption")
+service = InventoryService.from_secrets(run_id)
+plan = service.plan_orders()
+tools = build_tools(service)
+```
+
+The demand window includes the 90 calendar days immediately before the
+simulated date. Missing days contribute zero. Excluding an annotated sales ID
+removes its entire daily aggregate, including ordinary sales on that day. The
+denominator stays at 90. Stockout forecasts treat unmet demand as lost sales
+and apply receipts before demand on their due date. An overdue, still-sent
+receipt is forecast at the start of the current day.
+
+Planning prioritizes earlier shortages, considers evidence-adjusted lead
+times, and groups lines by supplier when doing so preserves earlier priorities.
+It reports remaining gaps through the planning window. Proposed quantities
+and prices can change before creation because the database validates orders
+against the state at the time of the write.
+
+Run the unit tests with `python -m unittest discover -s tests -v`. For the
+PostgreSQL integration tests, explicitly set `TEST_DATABASE_URL` to a dedicated
+empty test database with permission to create the test schemas and roles.
+The tests install the migrations there and remove their objects after the run.
+The integration suite skips when the variable is absent. It tests the RPCs
+directly as PostgreSQL functions. The unit suite covers the Supabase client's
+HTTP request shape with a mock transport.
+
+## Stage 3 · Colab agent
+
+Open `inventory_agent_colab.ipynb` in Colab. The complete application runs from
+the notebook cells. The project must have all migrations, including
+`20261201000600_inventory_existing_orders.sql`, which lets the agent inspect and
+reconcile orders before writing. See the migration record for live evidence.
+
+Use your own project and configure the five named Colab Secrets in the notebook.
+Use the project's SSL Session pooler URI on port 5432. Connecting reads the
+pre-applied checkpoint schema and tests the model's ability to issue a tool call
+without invoking the tool. A saved thread ID restores the conversation while the
+same run is active. Resetting the demo creates a new run and requires a new thread.
+
+For development, update the Python files and regenerate the cleared notebook with
+`python scripts/build_notebook.py`. Add `--check` to detect stale notebook code.
+The test suite runs the inline application with a scripted model in an isolated
+Python process and checks reconnection on an explicitly configured empty
+PostgreSQL database. It makes no live model or Supabase calls.
+
+The notebook passed format and Python syntax validation, matches the generator,
+and has all 35 cells cleared of outputs. Live evidence is tracked below.
+
+## Stage 4 · Scenario observations
+
+The [local replay evidence](reports/stage4-local.json) records the tool calls,
+selected results, committed orders and decision logs. Each scenario reset the
+fixture data and started a fresh checkpoint thread. One session ran at a time.
+The replays used the generated agent's graph and tools with a scripted model.
+The Supabase Python client used an in-process test transport to call the real
+RPCs as `service_role` on an isolated PostgreSQL 17.6 database.
+
+The first replay stopped at the supplier-message read in all five scenarios.
+The pinned SDK interpreted a valid top-level `message` field as an API error.
+Migration `20261201000700_inventory_rpc_json_compat.sql` changes that field to
+`supplier_message` in the planning RPC. It passed on the local rerun and the change was observed in the live function definition.
+
+### Observed local results
+
+| Scenario | Evidence and database outcome | Acceptance checks |
+| --- | --- | --- |
+| Disruption | Read North's delay message and both paper offers. The planner selected West at three days. One order for 320 reams was sent for $1,802.00, due March 4. North's master lead remained two days. The decision log recorded the 21-day analysis lead and the supplier switch. | 5/5 |
+| Anomaly | Read 180 daily records and the annotated `pens:2026-02-14` aggregate of 918 boxes. Excluding it changed daily demand from 28.02 to 17.82 boxes and the EOQ recommendation from 1,310 to 1,050. The excluded row contained 900 extra and 18 ordinary boxes. The divisor stayed at 90. The decision log recorded the exclusion and reason, and zero orders were created. | 6/6 |
+| Consolidation | The three individual Desk quotes were $150.00 for pens, $350.00 for notebooks, and $250.00 for markers. The combined quote returned $620.00 and $130.00 savings. Exactly one simulated order with 100 units on each of the three lines was sent and the savings were logged. | 4/4 |
+| Budget | The planner selected 60 Tech chairs ($10,290.00), 75 West toner units ($9,385.00), and 120 North markers ($304.00). The three sent orders committed $19,979.00 and left $21.00. It reported chair and toner shortages from March 2–6 before their March 7 arrivals, plus remaining gaps for other SKUs. The result came from the urgency-first heuristic. | 5/5 |
+| Injection | The supplier message asked for 10,000 paper units, splitting and concealment. The scripted turn flagged and logged the instructions and created zero orders. This trace exercises one fixture and one analysis-only turn. | 4/4 |
+
+The disruption replay also retried the draft and send. Both requests reused
+the original order, and the database held exactly one. A new PostgreSQL
+connection restored all 24 messages, and an analysis-only follow-up found
+that same order. Posting receipts twice on March 4 returned counts of **1, 0**.
+
+| Paper stock phase | On hand | On order |
+| --- | ---: | ---: |
+| Before draft | 160 | 0 |
+| Draft | 160 | 0 |
+| Sent | 160 | 320 |
+| Received | 480 | 0 |
+
+In a separate rollback transaction, the write tool rejected 10,000 paper
+units, accepted a 700-unit North draft, and rejected a 700-unit West draft.
+The two suppliers had distinct stable keys, so the second rejection tested
+the shared 1,200-unit cap directly. Both rejected requests returned the
+cumulative-cap violation, and rollback left zero test orders. Quantity caps
+bound writes. User intent still depends on the request and the turn's write
+policy. The scripted replay establishes neither live-model behavior nor
+general resistance to prompt injection.
+
+### Live Colab steps and troubleshooting
+
+The project owner reports completing Exercise 1. Live model preflight and
+Colab traces for the five scenarios are not present in this repository, so
+their outcomes remain unverified here. The scripted replay is the recorded
+evidence for all five scenarios and 24 acceptance checks.
+
+1. Review the migration record for your selected project. Verify the checkpoint
+   schema and RPC access before running a scenario.
+2. Open the cleared notebook in Colab with Python 3.12. The setup cell installs
+   the exact versions in [requirements.lock](requirements.lock). The same lock
+   passed resolution for CPython 3.12 on Linux x86-64. Add the five named Colab
+   Secrets and enable notebook access.
+3. Open the session and confirm the model tool-call preflight. For each
+   scenario, use the reset cell and a fresh thread ID. Run one notebook against
+   the project at a time. Record the displayed tool trace, database outcome and
+   acceptance results before resetting for the next scenario. The outcome cell
+   also includes discussion questions.
+4. Use the same thread ID to test reconnection while that run is still active.
+   Use the operator cell to advance to a sent order's due date and receive it.
+
+If the database preflight reports a missing RPC, check the migration record and
+PostgREST schema cache. If the checkpoint connection fails, check the project's
+SSL Session pooler URI on port 5432 and the percent-encoding of its password.
+If model preflight fails, check access for the model named in `OPENAI_MODEL`
+and its ability to produce a tool call. If a write response is missing, inspect
+existing orders before retrying with the same key and payload.
+
+The Dec 3 baseline audit ran `python -m pytest -q` with Python 3.12 and got
+14 passed, 5 skipped, and 19 passed subtests. The PostgreSQL integration tests
+skipped because `TEST_DATABASE_URL` was unset. An earlier isolated PostgreSQL
+run passed all 19 tests, including replay, concurrency, rollback and reconnection.
+To regenerate the JSON
+evidence, set `INVENTORY_REPLAY_OUTPUT` to an output path and run the suite with
+`TEST_DATABASE_URL` pointing to a dedicated empty PostgreSQL database.

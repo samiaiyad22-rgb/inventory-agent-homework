@@ -1,0 +1,39 @@
+"""Operator-only controls for notebook cells, separate from the model tool registry."""
+
+from contextlib import nullcontext
+from datetime import date
+from typing import Literal
+from uuid import UUID
+
+from .service import secret
+
+Scenario = Literal["disruption", "anomaly", "consolidation", "budget", "injection"]
+
+
+def _operator_connection():
+    import psycopg
+
+    dsn = secret("INVENTORY_OPERATOR_DATABASE_URL")
+    try:
+        return psycopg.connect(dsn, connect_timeout=10)
+    except psycopg.Error:
+        raise RuntimeError("Could not connect to the operator database") from None
+
+
+def reset_scenario(scenario: Scenario, *, connection=None) -> UUID:
+    """Reset the demo fixtures and return a new run UUID using the operator's database role."""
+    scope = nullcontext(connection) if connection is not None else _operator_connection()
+    with scope as db, db.transaction():
+        row = db.execute("select inventory.reset_demo(%s) as run_id", (scenario,)).fetchone()
+        return row["run_id"] if isinstance(row, dict) else row[0]
+
+
+def receive_due(run_id: UUID | str, advance_to: date | None = None, *, connection=None) -> int:
+    """Optionally advance the clock, then post due receipts in one operator transaction."""
+    run = UUID(str(run_id))
+    scope = nullcontext(connection) if connection is not None else _operator_connection()
+    with scope as db, db.transaction():
+        if advance_to is not None:
+            db.execute("select inventory.advance_clock(%s, %s)", (run, advance_to))
+        row = db.execute("select inventory.receive_due_orders(%s) as received", (run,)).fetchone()
+        return row["received"] if isinstance(row, dict) else row[0]
