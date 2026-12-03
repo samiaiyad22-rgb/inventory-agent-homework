@@ -83,6 +83,11 @@ class SendInput(ToolInput):
     order_id: UUID
 
 
+class CancelInput(SendInput):
+    reason: Annotated[str, Field(min_length=1, max_length=1000,
+                                 description="Explain the authorized cancellation and cite the relevant evidence.")]
+
+
 class DecisionInput(ToolInput):
     decision: Annotated[str, Field(min_length=1, max_length=4000)]
 
@@ -129,6 +134,9 @@ def build_tools(service: InventoryService, order_guard: Callable | None = None) 
         _tool(service.send_purchase_order, SendInput,
               "Mark a draft as sent in the simulation. Safe to repeat for the same order ID.",
               order_guard),
+        _tool(service.cancel_purchase_order, CancelInput,
+              "Cancel an existing draft or sent simulated order when the user authorizes cancellation. "
+              "Log why; a retry keeps the original cancellation details.", order_guard),
         _tool(service.log_decision, DecisionInput,
               "Record a decision and its rationale in the current run's audit log."),
     ]

@@ -31,7 +31,7 @@ class DemoSession:
         return InventoryService(self, run_id)
 
     def bind_tools(self, tools):
-        assert len(tools) == 13
+        assert len(tools) == 14
         assert not {"reset_scenario", "advance_clock", "receive_due"} & {tool.name for tool in tools}
         return self
 

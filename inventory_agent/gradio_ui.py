@@ -52,7 +52,7 @@ class InventoryUI:
             service = self.session.service(state["run_id"])
             orders = service.list_existing_orders()
             budget = Decimal(str(state["budget"])) - sum(
-                (Decimal(str(order["total"])) for order in orders), Decimal(0)
+                (Decimal(str(order["total"])) for order in orders if order["status"] != "cancelled"), Decimal(0)
             )
             if history is None and token == browser:
                 graph = compile_inventory_graph(service, self.session.model, self.session.checkpointer, state["scenario"])
@@ -73,7 +73,7 @@ class InventoryUI:
                   order["total"], order["due_on"] or ""] for order in orders],
             )
 
-    def send(self, browser, prompt, replenish):
+    def send(self, browser, prompt, replenish, cancel=False):
         if not isinstance(prompt, str) or not prompt.strip():
             raise ValueError("Enter a message first.")
         with self.lock:
@@ -84,7 +84,8 @@ class InventoryUI:
             history = run_turn(
                 self.session.service(state["run_id"]), self.session.model, self.session.checkpointer,
                 run_id=state["run_id"], scenario=state["scenario"], thread_id=token["thread_id"],
-                prompt=prompt.strip(), allow_order_writes=replenish is True, emit=lambda _: None,
+                prompt=prompt.strip(), allow_order_writes=replenish is True,
+                allow_order_cancellations=cancel is True, emit=lambda _: None,
             )
             return self.view(token, history=history)
 
@@ -133,6 +134,7 @@ def build_gradio_ui(session):
         chat = gr.Chatbot(label="Conversation", height=440)
         prompt = gr.Textbox(label="Message", placeholder="Ask about inventory or request simulated replenishment")
         replenish = gr.Checkbox(label="This message requests simulated replenishment", value=False)
+        cancel = gr.Checkbox(label="This message authorizes simulated cancellation", value=False)
         send = gr.Button("Send", variant="primary")
         status = gr.Textbox(label="Status", interactive=False)
 
@@ -157,14 +159,14 @@ def build_gradio_ui(session):
                 except Exception:
                     return (*[gr.skip() for _ in outputs[:-1]], message)
 
-        def send_message(token, text, write):
+        def send_message(token, text, write, cancellation):
             try:
-                return (*render(ui.send(token, text, write)), "", False)
+                return (*render(ui.send(token, text, write, cancellation)), "", False, False)
             except Exception as error:
                 def failed(*_):
                     raise error
 
-                return (*handle(failed, token), gr.skip(), False)
+                return (*handle(failed, token), gr.skip(), False, False)
 
         demo.load(lambda token: handle(ui.view, token), browser, outputs, **event)
         reset.click(lambda token, name: handle(ui.reset, token, name, notice="Scenario reset."),
@@ -173,8 +175,8 @@ def build_gradio_ui(session):
             ui.advance, token, day, notice="Clock advanced. Sales and due receipts updated."
         ),
                       [browser, requested_date], outputs, **event)
-        gr.on([send.click, prompt.submit], send_message, [browser, prompt, replenish],
-              [*outputs, prompt, replenish], **event)
+        gr.on([send.click, prompt.submit], send_message, [browser, prompt, replenish, cancel],
+              [*outputs, prompt, replenish, cancel], **event)
     return demo.queue()
 
 

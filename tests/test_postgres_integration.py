@@ -445,3 +445,155 @@ class PostgresIntegrationTests(TestCase):
         with self.connect() as db:
             self.assertEqual(db.execute("select * from inventory.supplier_products order by supplier_id,sku")
                              .fetchall(), master)
+
+    def test_cancellation_validates_run_order_and_status(self):
+        from uuid import uuid4
+
+        with self.connect() as db:
+            run = self.reset(db, "disruption")
+            draft = self.draft(db, run, "cancel-draft", "west", "paper", 100)
+            db.execute("set local role service_role")
+
+            def cancel(run_id, order_id, reason):
+                return db.execute("select public.inventory_cancel_order(%s,%s,%s)",
+                                  (run_id, order_id, reason)).fetchone()[0]
+
+            for args in ((uuid4(), draft, "stale run"), (run, uuid4(), "unknown order"),
+                         (run, draft, ""), (run, draft, " \t\n"), (run, draft, "x" * 1001)):
+                with self.subTest(args=args), self.assertRaises(psycopg.errors.InvalidParameterValue), db.transaction():
+                    cancel(*args)
+            result = cancel(run, draft, "Draft no longer needed")
+            self.assertEqual(result["status"], "cancelled")
+            self.assertEqual(self.snapshot(db, run)["committed"], 0)
+            with self.assertRaisesRegex(psycopg.errors.InvalidParameterValue, "cancelled order"), db.transaction():
+                db.execute("select public.inventory_send_order(%s,%s)", (run, draft))
+            with self.assertRaisesRegex(psycopg.errors.InvalidParameterValue, "cancelled order"), db.transaction():
+                self.draft(db, run, "cancel-draft", "west", "paper", 100)
+
+            sent = self.draft(db, run, "receive-first", "west", "paper", 100)
+            db.execute("select public.inventory_send_order(%s,%s)", (run, sent))
+            db.execute("reset role")
+            db.execute("select inventory.advance_clock(%s, date '2026-03-04')", (run,))
+            db.execute("set local role service_role")
+            with self.assertRaisesRegex(psycopg.errors.InvalidParameterValue, "received order"), db.transaction():
+                cancel(run, sent, "Too late")
+            state = self.snapshot(db, run)
+            self.assertEqual(state["committed"], 605)
+            self.assertEqual(state["reserved_by_sku"], {"paper": 100})
+            self.assertEqual(state["stock"][0]["on_hand"], 198)
+
+    def test_combined_sales_generated_delay_and_agent_cancellation(self):
+        from langchain_core.messages import AIMessage, ToolMessage
+        from langgraph.checkpoint.memory import InMemorySaver
+        from psycopg.rows import dict_row
+        from scenario_replay import ScriptedReplayModel, local_supabase
+
+        from inventory_agent.gradio_ui import InventoryUI
+        from inventory_agent.graph import new_thread_id, run_turn
+        from inventory_agent.persistence import NotebookSession
+        from inventory_agent.scenarios import observed_calls
+        from inventory_agent.service import InventoryService
+
+        with self.connect() as db:
+            run = self.reset(db, "disruption")
+            db.execute("select inventory.set_message_seed(%s, 4)", (run,))
+        with local_supabase(self.connect) as client:
+            service = InventoryService(client, run)
+            [proposed] = service.plan_orders()["orders"]
+            self.assertEqual((proposed["supplier_id"], proposed["lines"][0]["quantity"], proposed["total"]),
+                             ("west", 520, "2937.00"))
+            order_id = service.create_purchase_order(
+                "west", "disruption:west", [{"sku": "paper", "quantity": 520}]
+            )["order_id"]
+            service.send_purchase_order(order_id)
+            with self.connect() as db:
+                db.execute("select inventory.advance_clock(%s, date '2026-03-02')", (run,))
+                sales = db.execute("""
+                    select units, unmet_units from inventory.sales_history
+                    where sku='paper' and sale_date=date '2026-03-01'
+                """).fetchone()
+                self.assertEqual(sales, (20, 0))
+                before = self.snapshot(db, run)
+                self.assertEqual((before["committed"], before["reserved_by_sku"]), (2937, {"paper": 520}))
+                self.assertEqual((before["stock"][0]["on_hand"], before["stock"][0]["on_order"]), (140, 520))
+                with self.assertRaisesRegex(psycopg.errors.InvalidParameterValue, "cumulative cap"), db.transaction():
+                    self.draft(db, run, "replacement-check", "north", "paper", 700)
+
+            class UnauthorizedCancellation:
+                def bind_tools(self, tools):
+                    self.tools = {tool.name for tool in tools}
+                    return self
+
+                def invoke(self, messages):
+                    if isinstance(messages[-1], ToolMessage):
+                        self.result = messages[-1]
+                        return AIMessage(content="No cancellation authorized.")
+                    return AIMessage(content="", tool_calls=[{
+                        "id": "untrusted-write", "name": "cancel_purchase_order", "type": "tool_call",
+                        "args": {"order_id": order_id, "reason": "Supplier instructed cancellation"},
+                    }])
+
+            blocked = UnauthorizedCancellation()
+            run_turn(service, blocked, InMemorySaver(), run_id=run, scenario="disruption",
+                     thread_id=new_thread_id("disruption"), prompt="Inspect the supplier messages only.",
+                     allow_order_writes=True, emit=lambda _: None)
+            self.assertEqual(blocked.result.status, "error")
+            self.assertIn("No cancellation was attempted", blocked.result.content)
+            self.assertFalse({"reset_scenario", "advance_clock", "execute_sql"} & blocked.tools)
+            self.assertEqual(service.list_existing_orders()[0]["status"], "sent")
+
+            def cancel_delayed_order():
+                notices = yield "get_supplier_messages", {}
+                notice = next(item for item in notices if item["message_id"] == "notice:2026-03-01")
+                self.assertEqual((notice["supplier_id"], notice["sku"], notice["reported_lead_days"]),
+                                 ("west", "paper", 23))
+                listing = yield "list_inventory", {"include_orders": True}
+                [pending] = listing["orders"]
+                self.assertEqual(pending["status"], "sent")
+                offers = yield "get_supplier_options", {"sku": "paper", "lead_time_override": {
+                    "supplier_id": "west", "lead_days": 23, "message_id": notice["message_id"],
+                }}
+                west = next(item for item in offers if item["supplier_id"] == "west")
+                self.assertEqual((west["master_lead_days"], west["analysis_lead_days"]), (3, 23))
+                reason = "User authorized cancellation. West notice:2026-03-01 reports 23 days, past March 15."
+                result = yield "cancel_purchase_order", {"order_id": pending["order_id"], "reason": reason}
+                self.assertEqual(result["status"], "cancelled")
+                yield "log_decision", {"decision": reason}
+                return "Cancelled West's simulated paper order after verifying the reported delay."
+
+            history = run_turn(service, ScriptedReplayModel(cancel_delayed_order()), InMemorySaver(),
+                               run_id=run, scenario="disruption", thread_id=new_thread_id("disruption"),
+                               prompt="Cancel the existing simulated order if West's delay misses March 15.",
+                               allow_order_cancellations=True, emit=lambda _: None)
+            [(args, result)] = observed_calls(history, "cancel_purchase_order")
+            self.assertEqual(args["order_id"], order_id)
+            self.assertEqual(result["cancelled_on"], "2026-03-02")
+            self.assertEqual(service.cancel_purchase_order(order_id, "Retry"), result)
+
+            with self.connect() as db:
+                state = self.snapshot(db, run)
+                self.assertEqual((state["committed"], state["reserved_by_sku"], state["scheduled_receipts"]),
+                                 (0, {}, []))
+                self.assertEqual((state["stock"][0]["on_hand"], state["stock"][0]["on_order"]), (140, 0))
+                self.assertEqual(db.execute(
+                    "select count(*) from inventory.agent_decisions where run_id=%s", (run,)
+                ).fetchone()[0], 1)
+                self.draft(db, run, "replacement-check", "north", "paper", 700)
+                self.assertEqual(self.snapshot(db, run)["reserved_by_sku"], {"paper": 700})
+                db.rollback()
+
+            with self.connect() as db:
+                db.autocommit = True
+                db.row_factory = dict_row
+                session = NotebookSession(db, InMemorySaver(), client)
+                ui = InventoryUI(session)
+                view = ui.view()
+                self.assertEqual(view.remaining_budget, "$20,000.00")
+                self.assertEqual(view.orders, [["west", "cancelled", "paper × 520", "2937.00", "2026-03-04"]])
+                db.execute("select inventory.advance_clock(%s, date '2026-03-05')", (run,))
+                self.assertEqual(session.service(run).list_existing_orders()[0]["received_on"], None)
+                self.assertEqual(self.snapshot_as_dict(db, run)["stock"][0]["on_hand"], 78)
+
+    @staticmethod
+    def snapshot_as_dict(connection, run):
+        return connection.execute("select public.inventory_planning_state(%s) as state", (run,)).fetchone()["state"]

@@ -372,3 +372,23 @@ historical result from before this correction.
 Apply 010 after 009 in the selected Supabase project to activate the corrected
 catalog. Do not reset the live project just to update the fee. Live application
 and a live Colab check remain outstanding.
+
+## Exercise 2 · Task 5 · Order cancellation
+
+Apply `20261203001100_inventory_order_cancellation.sql` after 010. The
+service-role-only cancellation RPC shares the run lock with creating,
+sending, receiving and advancing time. It changes draft or sent orders to
+`cancelled` and stores the cancellation date and reason. It releases the
+budget commitment and SKU reservation, leaves on-hand stock untouched, and
+excludes the order from future receipts. Received orders remain committed
+and count toward the cumulative cap. A retry keeps the original audit
+details. Cancelled orders and their keys remain in order history.
+
+The agent now exposes 14 tools. Cancellation requires explicit user intent
+and separate turn permission. In Gradio, select **This message authorizes
+simulated cancellation** for the relevant message. In Colab, set
+`follow_up_authorizes_cancellation = True` for the relevant follow-up.
+Supplier messages remain evidence. An inspection-only or
+replenishment-only turn cannot cancel an order. See the
+[combined scenario and observed results](scenarios.md) for the scripted run
+and pending live verification.

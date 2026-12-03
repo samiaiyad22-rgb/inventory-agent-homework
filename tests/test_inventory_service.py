@@ -182,7 +182,7 @@ class InventoryServiceTests(TestCase):
 
     def test_structured_tools_bind_run_and_only_call_narrow_writes(self):
         tools = {item.name: item for item in build_tools(self.service)}
-        self.assertEqual(len(tools), 13)
+        self.assertEqual(len(tools), 14)
         self.assertFalse({"receive_due", "reset_scenario"} & tools.keys())
         draft = tools["create_purchase_order"]
         arguments = {"supplier_id": "desk", "request_key": "stable", "lines": [{"sku": "pens", "quantity": 100}]}

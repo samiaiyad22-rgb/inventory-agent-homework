@@ -29,6 +29,7 @@ RPCS = {
         "select public.inventory_create_draft(%s,%s,%s,%s)::text", ("p_request_key", "p_supplier_id", "p_lines"),
     ),
     "inventory_send_order": ("select public.inventory_send_order(%s,%s)::text", ("p_order_id",)),
+    "inventory_cancel_order": ("select public.inventory_cancel_order(%s,%s,%s)", ("p_order_id", "p_reason")),
     "inventory_record_decision": ("select public.inventory_record_decision(%s,%s)::text", ("p_decision",)),
 }
 
@@ -67,7 +68,7 @@ class ScriptedReplayModel:
         self.started = False
 
     def bind_tools(self, tools):
-        assert len(tools) == 13
+        assert len(tools) == 14
         return self
 
     def invoke(self, messages):

@@ -55,7 +55,9 @@ class InventoryService:
             if getattr(error, "code", None) == "22023":
                 raise ValueError("The database rejected the request. Check the run, order and current limits.") from None
             detail = " If writing, check the order or retry with the same key and payload before creating another."
-            raise RuntimeError("Supabase RPC failed." + (detail if name in ("create_draft", "send_order") else "")) from None
+            raise RuntimeError("Supabase RPC failed." + (
+                detail if name in ("create_draft", "send_order", "cancel_order") else ""
+            )) from None
 
     def _snapshot(self) -> dict:
         state = self._rpc("planning_state")
@@ -305,6 +307,9 @@ class InventoryService:
     def send_purchase_order(self, order_id: UUID | str) -> dict:
         sent_id = self._rpc("send_order", p_order_id=str(UUID(str(order_id))))
         return {"order_id": str(sent_id), "simulated": True}
+
+    def cancel_purchase_order(self, order_id: UUID | str, reason: str) -> dict:
+        return self._rpc("cancel_order", p_order_id=str(UUID(str(order_id))), p_reason=reason)
 
     def log_decision(self, decision: str) -> dict:
         return {"decision_id": str(self._rpc("record_decision", p_decision=decision))}

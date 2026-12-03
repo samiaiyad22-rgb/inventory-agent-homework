@@ -92,7 +92,7 @@ args = {"supplier_id": "west", "request_key": "disruption:west", "lines": [{"sku
 analysis = ScriptedModel(call("create_purchase_order", args, "blocked"), AIMessage(content="Analysis only."))
 messages = run_turn(service, analysis, saver, prompt="Analyze without ordering.", **turn)
 assert data.calls == []
-assert len(analysis.bound) == 13
+assert len(analysis.bound) == 14
 assert not {"reset_scenario", "receive_due", "execute_sql"} & {tool.name for tool in analysis.bound}
 assert any(isinstance(message, ToolMessage) and message.status == "error" for message in messages)
 

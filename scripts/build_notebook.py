@@ -56,8 +56,8 @@ def build() -> dict:
     # Inventory Agent · Stage 3
 
     Run this notebook in Colab with Python 3.12, using one active notebook per project.
-    Apply the repository's Supabase migrations through 010 to your chosen project before
-    opening a session. Migration 010 sets West's Task 4 order fee. This notebook does not apply DDL.
+    Apply the repository's Supabase migrations through 011 to your chosen project before
+    opening a session. Migration 011 adds the cancellation RPC. This notebook does not apply DDL.
 
     Add five Colab Secrets with notebook access enabled. Use your own **OPENAI_API_KEY**,
     **OPENAI_MODEL**, **SUPABASE_URL**, **SUPABASE_KEY** (secret/service-role), and
@@ -158,17 +158,20 @@ def build() -> dict:
     ## Follow up in the same thread
 
     The example is analysis-only. Enable order writes only for a follow-up that explicitly
-    requests simulated replenishment. The graph reuses the saved context. If a previous
+    requests simulated replenishment. Enable cancellation only if the request authorizes it.
+    The graph reuses the saved context. If a previous
     turn stopped unexpectedly, inspect orders with the outcome cell before retrying. A
     missing model response does not establish whether a write committed.
     """)
     code("follow-up", """
     follow_up = "Summarize the evidence and the current state of any existing simulated orders."
     follow_up_requests_replenishment = False
+    follow_up_authorizes_cancellation = False
     history = run_turn(
         session.service(run_id), session.model, session.checkpointer,
         run_id=run_id, scenario=scenario_name, thread_id=thread_id,
         prompt=follow_up, allow_order_writes=follow_up_requests_replenishment,
+        allow_order_cancellations=follow_up_authorizes_cancellation,
     )
     """)
 
