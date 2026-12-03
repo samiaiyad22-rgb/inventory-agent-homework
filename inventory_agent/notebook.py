@@ -28,12 +28,17 @@ def reset_scenario(scenario: Scenario, *, connection=None) -> UUID:
         return row["run_id"] if isinstance(row, dict) else row[0]
 
 
+def advance_clock(run_id: UUID | str, advance_to: date, *, connection) -> None:
+    """Move the simulated clock without posting receipts."""
+    connection.execute("select inventory.advance_clock(%s, %s)", (UUID(str(run_id)), advance_to))
+
+
 def receive_due(run_id: UUID | str, advance_to: date | None = None, *, connection=None) -> int:
     """Optionally advance the clock, then post due receipts in one operator transaction."""
     run = UUID(str(run_id))
     scope = nullcontext(connection) if connection is not None else _operator_connection()
     with scope as db, db.transaction():
         if advance_to is not None:
-            db.execute("select inventory.advance_clock(%s, %s)", (run, advance_to))
+            advance_clock(run, advance_to, connection=db)
         row = db.execute("select inventory.receive_due_orders(%s) as received", (run,)).fetchone()
         return row["received"] if isinstance(row, dict) else row[0]

@@ -201,3 +201,34 @@ run passed all 19 tests, including replay, concurrency, rollback and reconnectio
 To regenerate the JSON
 evidence, set `INVENTORY_REPLAY_OUTPUT` to an output path and run the suite with
 `TEST_DATABASE_URL` pointing to a dedicated empty PostgreSQL database.
+
+## Exercise 2 · Task 1 · Gradio
+
+**Colab.** Open the regenerated `inventory_agent_colab.ipynb`, run Setup and
+the definition cells, and close any existing notebook session. Keep the five
+Exercise 1 secrets and add a strong `GRADIO_PASSWORD` in Colab Secrets with
+notebook access enabled. In **Launch Gradio in Colab**, set
+`launch_browser_ui = True` and run the cell. Open the Gradio link and sign in
+as `inventory` using that password. Run the Gradio close cell when finished.
+
+**Local.** With Python 3.12, install the pinned dependencies with
+`python -m pip install -r requirements.lock`. Provide
+`OPENAI_API_KEY`, `OPENAI_MODEL`, `SUPABASE_URL`, `SUPABASE_KEY`, and
+`SUPABASE_DB_URI` through your environment. From the repository root, run
+`python -m inventory_agent` and open the local URL printed by Gradio.
+The local server listens on loopback and does not create a public link.
+
+**Manual check.** Send an analysis question, refresh the same browser page
+and check that the conversation and current run reappear. Send a follow-up.
+Select a scenario and click **Reset scenario** to explicitly replace the
+fixture data and start a fresh conversation. Enter a later simulated date
+in YYYY-MM-DD format and click **Advance clock**. This updates the date
+without recording a receipt. The Exercise 1 receipt cell is still available.
+For an explicit simulated replenishment request, check the replenishment
+box before sending and verify the orders and remaining budget after the
+response. The box resets after each submission.
+
+Use one app or notebook at a time per project. Gradio stores only the run and
+thread IDs in browser storage. The conversation is restored from PostgreSQL
+after a page refresh on the same running app. Scenario reset and clock
+advancement are operator controls outside the 13 agent tools.

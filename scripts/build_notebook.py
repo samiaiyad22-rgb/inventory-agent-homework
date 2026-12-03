@@ -17,6 +17,7 @@ APPLICATION = (
     ("graph", "Agent instructions and explicit LangGraph"),
     ("persistence", "PostgreSQL checkpoints and Colab Secrets"),
     ("scenarios", "Scenario prompts and acceptance checks"),
+    ("gradio_ui", "Gradio browser interface"),
 )
 
 
@@ -190,6 +191,24 @@ def build() -> dict:
 
     markdown("close-heading", "## Close connections")
     code("close", "session.close()\nprint('Notebook connections closed.')")
+
+    markdown("gradio-heading", """
+    ## Exercise 2 · Launch Gradio in Colab
+
+    Use this as an alternative to the notebook scenario cells. Close any open
+    notebook session first. Add a separate strong `GRADIO_PASSWORD` in Colab Secrets.
+    The generated link uses HTTP authentication with username `inventory`.
+    """)
+    code("launch-gradio", """
+    launch_browser_ui = False  # Change to True to launch the authenticated interface.
+    if launch_browser_ui:
+        gradio_demo, gradio_session = launch_gradio(share=True)
+    """)
+    code("close-gradio", """
+    if "gradio_demo" in globals():
+        gradio_demo.close()
+        gradio_session.close()
+    """)
 
     return {
         "cells": cells,

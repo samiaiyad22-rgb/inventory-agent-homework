@@ -9,7 +9,7 @@ from psycopg.conninfo import conninfo_to_dict
 from psycopg.rows import dict_row
 
 from .graph import initialize_model
-from .service import InventoryService, make_inventory_client
+from .service import InventoryService, make_inventory_client, secret
 
 CHECKPOINT_VERSIONS = tuple(range(10))
 
@@ -113,11 +113,15 @@ class NotebookSession:
 
 
 def open_notebook_session() -> NotebookSession:
-    api_key = colab_secret("OPENAI_API_KEY")
-    model_name = colab_secret("OPENAI_MODEL")
-    api_url = colab_secret("SUPABASE_URL")
-    supabase_key = colab_secret("SUPABASE_KEY")
-    connection, checkpointer = connect_checkpoint(colab_secret("SUPABASE_DB_URI"), api_url)
+    return open_inventory_session(colab_secret)
+
+
+def open_inventory_session(read_secret=secret) -> NotebookSession:
+    api_key = read_secret("OPENAI_API_KEY")
+    model_name = read_secret("OPENAI_MODEL")
+    api_url = read_secret("SUPABASE_URL")
+    supabase_key = read_secret("SUPABASE_KEY")
+    connection, checkpointer = connect_checkpoint(read_secret("SUPABASE_DB_URI"), api_url)
     try:
         client = make_inventory_client(api_url, supabase_key)
     except RuntimeError:

@@ -1,0 +1,24 @@
+Implement Exercise 2, Task 1: A Gradio UI, on the current exercise-2 branch.
+
+
+
+Requirements:
+
+- Create a working browser interface using Gradio.
+- Connect it to the existing inventory agent, graph, tools and Supabase database.
+- Preserve the conversation when the browser page is refreshed.
+- Add a scenario selection and reset control.
+- Add a control to advance the simulated clock.
+- Display the simulated date, remaining budget and current orders.
+- Update the displayed information after every agent response.
+- Keep reset and clock advancement unavailable as model-facing tools.
+- Load credentials securely from Colab Secrets or environment variables.
+- Preserve all existing Exercise 1 functionality.
+- Add tests for the new functionality.
+- Save this exact prompt in prompts/05-gradio-ui.txt.
+- Run python -m pytest -q.
+- Regenerate and validate the Colab notebook.
+- Report actual test results and any outstanding issues.
+- Commit the completed Task 1 changes.
+
+Do not start Task 2 yet. Tell me exactly how to launch and test the Gradio interface.
