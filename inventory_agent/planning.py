@@ -6,7 +6,7 @@ from decimal import Decimal
 
 from .calculations import (
     ZERO, Basket, Offer, basket_cost, decimal, money, pack_down, pack_up,
-    quantity_candidates, stockout_gaps,
+    quantity_candidates, project_stockout,
 )
 
 
@@ -38,18 +38,15 @@ def plan(snapshot: dict, demand: dict[str, Decimal], holding_rate: Decimal) -> d
     offers = [Offer.from_row(row) for row in snapshot["offers"]]
     receipts = {sku: scheduled_for(snapshot, sku) for sku in demand}
 
-    def gaps(sku: str, proposed: PlannedOrder | None = None) -> list[dict]:
+    def projection(sku: str, proposed: PlannedOrder | None = None, days: int = horizon):
         extra = [(proposed.arrival, quantity) for offer, quantity in proposed.lines
                  if offer.sku == sku] if proposed else []
-        return stockout_gaps(stock[sku]["on_hand"], demand[sku], today, receipts[sku] + extra, horizon)
+        return project_stockout(stock[sku]["on_hand"], demand[sku], today, receipts[sku] + extra, days)
 
-    def shortage(items: list[dict]) -> Decimal:
-        return sum((item["unmet_units"] for item in items), ZERO)
-
-    baseline = {sku: gaps(sku) for sku in demand}
+    baseline = {sku: projection(sku) for sku in demand}
     urgent = sorted(
-        (sku for sku, items in baseline.items() if items),
-        key=lambda sku: (baseline[sku][0]["start"], Decimal(stock[sku]["on_hand"]) / demand[sku], sku),
+        (sku for sku, result in baseline.items() if result.gaps),
+        key=lambda sku: (baseline[sku].gaps[0]["start"], Decimal(stock[sku]["on_hand"]) / demand[sku], sku),
     )
     dispositions = {}
     for sku in urgent:
@@ -69,12 +66,11 @@ def plan(snapshot: dict, demand: dict[str, Decimal], holding_rate: Decimal) -> d
             if not choices and not existing:
                 reasons.add("remaining cap below a feasible order")
                 continue
-            receipts_by_deadline = sum(units for due, units in receipts[sku] if due <= deadline)
+            coverage = baseline[sku]
             target = max(
                 choices[0]["quantity"] if choices else offer.moq,
-                pack_up(shortage(baseline[sku]), offer.pack),
-                pack_up(demand[sku] * horizon + stock[sku]["safety_stock"]
-                        - stock[sku]["on_hand"] - receipts_by_deadline, offer.pack),
+                pack_up(coverage.unmet_units + max(ZERO, stock[sku]["safety_stock"] - coverage.ending_stock),
+                        offer.pack),
             )
             largest = min(target, pack_down(cap, offer.pack))
             intermediate_budget = available - sum(
@@ -93,18 +89,18 @@ def plan(snapshot: dict, demand: dict[str, Decimal], holding_rate: Decimal) -> d
                     reasons.add("remaining budget")
                     continue
                 candidate = PlannedOrder(lines, cost, arrival)
-                after = gaps(sku, candidate)
-                if shortage(after) >= shortage(baseline[sku]):
+                after = projection(sku, candidate)
+                if after.unmet_units >= baseline[sku].unmet_units:
                     reasons.add("delivery would not reduce unmet demand within the window")
                     continue
                 if existing and any(
-                    shortage(gaps(line.sku, candidate)) > shortage(gaps(line.sku, existing))
+                    projection(line.sku, candidate).unmet_units > projection(line.sku, existing).unmet_units
                     for line, _ in prior_lines
                 ):
                     reasons.add("grouping would worsen an earlier priority")
                     continue
                 incremental = cost.total - (existing.cost.total if existing else ZERO)
-                candidates.append((shortage(after), incremental, arrival, supplier_id, candidate))
+                candidates.append((after.unmet_units, incremental, arrival, supplier_id, candidate))
                 # Shrink from the target only as needed for feasibility.
                 break
 
@@ -116,6 +112,27 @@ def plan(snapshot: dict, demand: dict[str, Decimal], holding_rate: Decimal) -> d
             dispositions[sku] = {"supplier_id": None, "reason": "; ".join(sorted(reasons)) or "No supplier offer"}
 
     total = sum((order.cost.total for order in orders.values()), ZERO)
+    priorities = []
+    warnings = []
+    for sku in urgent:
+        disposition = dispositions[sku]
+        proposed = orders.get(disposition["supplier_id"])
+        after = projection(sku, proposed)
+        quantity = next((units for offer, units in proposed.lines if offer.sku == sku), 0) if proposed else 0
+        before_proposal = (proposed.arrival - today).days if proposed else horizon
+        if after.unmet_units:
+            warnings.append(
+                f"{sku}: Planned quantity ({quantity}) covers less than deadline needs; "
+                f"{after.unmet_units.normalize():f} units of demand are projected unmet by {deadline.isoformat()}."
+            )
+        priorities.append({
+            "sku": sku, **disposition, "planned_quantity": quantity,
+            "baseline_gaps": display_gaps(baseline[sku].gaps),
+            "remaining_gaps": display_gaps(after.gaps),
+            "gaps_before_planned_arrival": display_gaps(projection(sku, days=before_proposal).gaps),
+            "deadline_unmet_units": str(after.unmet_units),
+            "scheduled_units_by_deadline": sum(units for due, units in receipts[sku] if due <= deadline),
+        })
     return {
         "method": "Urgency-first heuristic; no global optimum claimed.",
         "as_of": today.isoformat(),
@@ -130,9 +147,6 @@ def plan(snapshot: dict, demand: dict[str, Decimal], holding_rate: Decimal) -> d
                        for offer, quantity in order.lines], **order.cost.display()}
             for supplier_id, order in sorted(orders.items())
         ],
-        "priorities": [
-            {"sku": sku, **dispositions[sku], "baseline_gaps": display_gaps(baseline[sku]),
-             "remaining_gaps": display_gaps(gaps(sku, orders.get(dispositions[sku]["supplier_id"])))}
-            for sku in urgent
-        ],
+        "priorities": priorities,
+        "warnings": warnings,
     }

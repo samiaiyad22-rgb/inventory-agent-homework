@@ -218,3 +218,74 @@ class InventoryServiceTests(TestCase):
                 service.create_purchase_order("desk", "stable", [{"sku": "pens", "quantity": 100}]),
                 {"order_id": self.client.order, "request_key": "stable"},
             )
+
+    def paper_deadline_fixture(self, on_hand, west_fee="10", moq=100):
+        self.client.set_stock(("paper", on_hand, 1200))
+        self.client.snapshot["stock"][0]["safety_stock"] = 40
+        self.client.constant_sales("paper", 20)
+        self.client.snapshot["offers"] = [
+            offer("paper", "5", supplier="north", lead=2, effective=21, pack=20, moq=100,
+                  fee="15", shipping="25", free="1000", minimum="50", breaks=((500, "4.80"),)),
+            offer("paper", "5.60", supplier="west", lead=3, pack=20, moq=moq,
+                  fee=west_fee, shipping="20", free="800", minimum="50"),
+        ]
+        self.client.snapshot["supplier_message"]["scenario"] = "disruption"
+
+    def schedule_paper(self, due_date):
+        self.client.snapshot["stock"][0]["on_order"] = 200
+        self.client.snapshot["scheduled_receipts"] = [{"sku": "paper", "due_on": due_date, "quantity": 200}]
+
+    def test_late_paper_receipt_does_not_hide_reorder_point(self):
+        self.paper_deadline_fixture(80)
+        self.schedule_paper("2026-03-12")
+        result = self.service.reorder_point("paper", "west")
+        self.assertEqual(result["first_stockout"], "2026-03-05")
+        self.assertEqual(result["inventory_position"], 80)
+        self.assertEqual(result["reorder_point"], 100)
+        self.assertTrue(result["below_or_at_point"])
+        self.assertEqual(result["scheduled_units_by_lead_date"], 0)
+
+    def test_reorder_flags_shortage_even_when_receipt_arrives_by_lead_date(self):
+        self.paper_deadline_fixture(20)
+        self.schedule_paper("2026-03-04")
+        result = self.service.reorder_point("paper", "west")
+        self.assertEqual(result["inventory_position"], 220)
+        self.assertTrue(result["below_or_at_point"])
+        self.assertEqual(result["gaps_before_lead_date"], [
+            {"start": "2026-03-02", "end": "2026-03-03", "unmet_units": "40"}
+        ])
+
+    def test_deadline_warning_with_march_12_or_post_deadline_receipt(self):
+        self.paper_deadline_fixture(160)
+        self.client.snapshot["committed"] = "19700.00"
+        for due, scheduled, unmet in (("2026-03-12", 200, "60"), ("2026-03-16", 0, "140")):
+            with self.subTest(due=due):
+                self.schedule_paper(due)
+                result = self.service.plan_orders()
+                [paper] = result["priorities"]
+                self.assertEqual(result["budget_available"], "300.00")
+                self.assertEqual(paper["scheduled_units_by_deadline"], scheduled)
+                self.assertEqual(paper["deadline_unmet_units"], unmet)
+                self.assertEqual(paper["remaining_gaps"][0]["start"], "2026-03-09")
+                self.assertIn("covers less than deadline needs", result["warnings"][0])
+
+    def test_budget_limited_quantity_does_not_retroactively_cover_deadline(self):
+        self.paper_deadline_fixture(160, moq=20)
+        self.schedule_paper("2026-03-12")
+        self.client.snapshot["committed"] = "19700.00"
+        result = self.service.plan_orders()
+        [paper] = result["priorities"]
+        self.assertEqual(paper["planned_quantity"], 40)
+        self.assertEqual(paper["deadline_unmet_units"], "20")
+        self.assertIn("covers less than deadline needs", result["warnings"][0])
+
+    def test_no_inbound_disruption_preserves_baseline_and_professor_pricing(self):
+        for fee, units, cost in (("10", 320, "1802.00"), ("25", 520, "2937.00")):
+            with self.subTest(west_ordering_fee=fee):
+                self.paper_deadline_fixture(160, west_fee=fee)
+                plan = self.service.plan_orders()
+                [order] = plan["orders"]
+                self.assertEqual(order["supplier_id"], "west")
+                self.assertEqual(order["lines"][0]["quantity"], units)
+                self.assertEqual(order["total"], cost)
+                self.assertEqual(plan["warnings"], [])

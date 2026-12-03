@@ -320,3 +320,32 @@ planner from West to North. The analysis-only test attempts an order and
 verifies that the write guard blocks it. These scripted checks establish
 behavior for the tested inputs. Live model behavior remains to be verified
 after migration 009 is applied to the selected project.
+
+## Exercise 2 · Task 4 · Arrival-date coverage
+
+`project_stockout` is shared by the stockout forecast, reorder-point tool and
+planner. It adds sent receipts at the start of their due date, then consumes
+forecast daily demand. An overdue, still-sent receipt is projected at the
+start of the current simulated date. Unmet demand is recorded as a gap;
+later receipts cannot serve sales projected to have been lost.
+
+The reorder-point calculation credits only receipts due by the end of the
+lead-time window and flags projected gaps before the lead date, even if
+total stock plus those receipts is above the reorder point. The planner uses
+the same projection through the deadline, inclusive. It reports gaps before
+the proposed arrival and warns when demand remains uncovered. Orders due
+after the deadline contribute zero to deadline coverage.
+
+With 80 reams on hand, the reorder point is 100 and the first projected
+stockout is March 5. The March 12 receipt does not count toward a three-day
+lead window. With 160 reams and $300 available, the current supplier MOQs
+prevent another paper order. The forecast warns of 60 unmet units if the
+200-ream receipt arrives March 12 and 140 if it arrives March 16. A separate
+lower-MOQ test verifies the warning also appears for a partial 40-ream order.
+
+The no-inbound baseline from Exercise 1 is 320 West reams for $1,802 under
+the existing catalog. The professor's 520-ream, $2,937 example uses an implied
+$25 West order fee at $5.60 per ream with free shipping. The acceptance test
+covers that pricing in a separate fixture. The repository's current West fee
+is $10 and remains unchanged, so the live baseline still uses its original
+pricing. Task 4 has no database migration.

@@ -5,7 +5,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 from uuid import UUID
 
-from .calculations import Offer, basket_cost, decimal, money, quantity_candidates, stockout_gaps
+from .calculations import Offer, basket_cost, decimal, money, project_stockout, quantity_candidates
 from .planning import display_gaps, plan, scheduled_for
 
 
@@ -212,17 +212,28 @@ class InventoryService:
             raise ValueError("Supplier does not offer this SKU")
         today = date.fromisoformat(snapshot["state"]["simulated_date"])
         daily = self._demand(sku, today, exclude_sales_ids or [])["daily"]
-        point = daily * offer.effective_lead_days + stock["safety_stock"]
-        position = stock["on_hand"] + stock["on_order"]
-        return {"reorder_point": point, "inventory_position": position, "below_or_at_point": position <= point,
-                "analysis_lead_days": offer.effective_lead_days}
+        lead = offer.effective_lead_days
+        point = daily * lead + stock["safety_stock"]
+        receipts = scheduled_for(snapshot, sku)
+        by_lead = sum(units for due, units in receipts if due <= today + timedelta(days=lead))
+        position = stock["on_hand"] + by_lead
+        lead_gaps = project_stockout(stock["on_hand"], daily, today, receipts, days=lead).gaps
+        future_gaps = project_stockout(stock["on_hand"], daily, today, receipts).gaps
+        return {
+            "reorder_point": point, "inventory_position": position,
+            "below_or_at_point": position <= point or bool(lead_gaps), "analysis_lead_days": lead,
+            "scheduled_units_by_lead_date": by_lead,
+            "first_stockout": future_gaps[0]["start"].isoformat() if future_gaps else None,
+            "gaps_before_lead_date": display_gaps(lead_gaps),
+        }
 
     def predict_stockout(self, sku: str, exclude_sales_ids: list[str] | None = None) -> dict:
         snapshot = self._snapshot()
         stock = self._stock(snapshot, sku)
         today = date.fromisoformat(snapshot["state"]["simulated_date"])
         daily = self._demand(sku, today, exclude_sales_ids or [])["daily"]
-        gaps = display_gaps(stockout_gaps(stock["on_hand"], daily, today, scheduled_for(snapshot, sku)))
+        gaps = display_gaps(project_stockout(stock["on_hand"], daily, today,
+                                             scheduled_for(snapshot, sku)).gaps)
         return {"first_stockout": gaps[0]["start"] if gaps else None, "projection_days": 366, "gaps": gaps}
 
     def order_total_cost(self, supplier_id: str, lines: list[dict], compare_separate: bool = False) -> dict:

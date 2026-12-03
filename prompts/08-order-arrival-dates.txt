@@ -1,0 +1,49 @@
+Implement Exercise 2, Task 4: Orders count from the day they arrive, on the current exercise-2 branch.
+
+
+
+Preserve all existing Exercise 1 functionality and Exercise 2 Tasks 1–3.
+
+
+
+Requirements:
+
+1. Update reorder_point and plan_orders so incoming orders count only from their actual arrival dates.
+2. Inspect the existing project structure and reuse project_stockout where appropriate.
+3. Account for daily demand and scheduled deliveries when calculating shortages and deadline coverage.
+4. Report unavoidable stock shortages before deliveries arrive.
+5. Do not count orders arriving after the deadline as inventory available before the deadline.
+
+Implement all of the professor's required acceptance tests:
+
+- Paper with 80 reams on hand and a sent order of 200 reams arriving March 12 runs out on March 5. With a 3-day lead time, reorder_point must report paper below its reorder point.
+- Paper with 160 reams on hand, a sent order of 200 reams arriving March 12, and $300 of remaining budget must produce a warning in plan_orders that its quantity covers less than the deadline needs.
+- The same warning must appear when the order arrives after March 15.
+- With nothing on order, existing results must remain unchanged. In the disruption scenario with North's reported delay, the plan must still propose 520 reams from West for $2,937.
+- All earlier tests must continue to pass.
+
+Add any necessary tests and document the calculation changes.
+
+
+
+Do not modify existing database migrations. If a database change is necessary, create a new migration.
+
+
+
+Save this exact prompt in prompts/08-order-arrival-dates.txt.
+
+
+
+Run python -m pytest -q, regenerate the Colab notebook and validate it.
+
+
+
+Do not modify or reset my live Supabase database without explicit permission.
+
+
+
+Commit Task 4 and report actual test results, acceptance checks and remaining manual steps.
+
+
+
+Do not start Task 5 yet.

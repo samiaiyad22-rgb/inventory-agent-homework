@@ -163,11 +163,19 @@ def quantity_candidates(offer: Offer, annual: Decimal, holding_rate: Decimal,
     return sorted(candidates.values(), key=lambda item: (item["annual_cost"], item["quantity"]))
 
 
-def stockout_gaps(on_hand: int, daily: Decimal, start: date,
-                  receipts: list[tuple[date, int]], days: int = 366) -> list[dict]:
-    """Forecast unmet demand using lost sales and receipts before that day's demand."""
-    if not daily:
-        return []
+@dataclass(frozen=True)
+class StockProjection:
+    gaps: list[dict]
+    ending_stock: Decimal
+
+    @property
+    def unmet_units(self) -> Decimal:
+        return sum((gap["unmet_units"] for gap in self.gaps), ZERO)
+
+
+def project_stockout(on_hand: int, daily: Decimal, start: date,
+                     receipts: list[tuple[date, int]], days: int = 366) -> StockProjection:
+    """Project lost sales and ending stock, crediting receipts before demand on their due day."""
     incoming: defaultdict[date, int] = defaultdict(int)
     for due, units in receipts:
         # An unposted, overdue receipt is forecast at the start of the current day.
@@ -185,4 +193,9 @@ def stockout_gaps(on_hand: int, daily: Decimal, start: date,
                 gaps[-1]["unmet_units"] += unmet
             else:
                 gaps.append({"start": day, "end": day, "unmet_units": unmet})
-    return gaps
+    return StockProjection(gaps, balance)
+
+
+def stockout_gaps(on_hand: int, daily: Decimal, start: date,
+                  receipts: list[tuple[date, int]], days: int = 366) -> list[dict]:
+    return project_stockout(on_hand, daily, start, receipts, days).gaps
