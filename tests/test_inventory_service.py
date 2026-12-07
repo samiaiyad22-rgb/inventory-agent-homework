@@ -278,3 +278,36 @@ class InventoryServiceTests(TestCase):
         self.assertEqual(paper["planned_quantity"], 40)
         self.assertEqual(paper["deadline_unmet_units"], "20")
         self.assertIn("covers less than deadline needs", result["warnings"][0])
+
+    def test_order_listing_exposes_current_remaining_budget(self):
+        self.client.snapshot["committed"] = "2937.00"
+        self.client.rpc = lambda name, params: SimpleNamespace(execute=lambda: SimpleNamespace(
+            data=self.client.snapshot if name == "inventory_planning_state" else []
+        ))
+        tool = next(tool for tool in build_tools(self.service) if tool.name == "list_inventory")
+        result = tool.invoke({"include_orders": True})
+        self.assertEqual(result["remaining_budget"], "17063.00")
+        self.assertEqual(result["scenario"], "consolidation")
+
+    def test_decision_logging_requires_valid_audit_id_and_surfaces_safe_error(self):
+        from inventory_agent.service import DecisionLogError
+
+        with self.assertRaisesRegex(DecisionLogError, "1–4,000"):
+            self.service.log_decision("   ")
+        self.assertEqual(self.client.calls, [])
+        self.assertEqual(self.service.log_decision("  Authorized decision  "), {"decision_id": self.client.order})
+        self.assertEqual(self.client.calls[-1][1]["p_decision"], "Authorized decision")
+        self.client.order = None
+        with self.assertRaisesRegex(DecisionLogError, "no valid audit ID"):
+            self.service.log_decision("Unconfirmed response")
+
+        class ApiError(Exception):
+            code = "PGRST202"
+
+        def fail(*_):
+            raise ApiError("raw provider detail")
+
+        self.client.rpc = fail
+        with self.assertRaisesRegex(DecisionLogError, "schema cache") as error:
+            self.service.log_decision("Record decision")
+        self.assertNotIn("raw provider detail", str(error.exception))

@@ -3,6 +3,7 @@ aiofiles==24.1.0
 annotated-doc==0.0.7
 annotated-types==0.8.0
 anyio==4.16.0
+bottleneck==1.6.1
 brotli==1.2.1
 cachetools==8.0.4
 certifi==2026.11.20

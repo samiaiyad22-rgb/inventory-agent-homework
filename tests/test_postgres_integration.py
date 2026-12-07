@@ -597,3 +597,52 @@ class PostgresIntegrationTests(TestCase):
     @staticmethod
     def snapshot_as_dict(connection, run):
         return connection.execute("select public.inventory_planning_state(%s) as state", (run,)).fetchone()["state"]
+
+    def test_agent_rejects_wrong_plan_and_send_without_returned_id(self):
+        from langchain_core.messages import AIMessage, ToolMessage
+        from langgraph.checkpoint.memory import InMemorySaver
+        from scenario_replay import local_supabase
+        from inventory_agent.graph import new_thread_id, run_turn
+        from inventory_agent.service import InventoryService
+
+        with self.connect() as db:
+            run = self.reset(db, "disruption")
+        with local_supabase(self.connect) as client:
+            service = InventoryService(client, run)
+            # A genuine draft exists, but its ID is not supplied by any tool this turn.
+            existing = service.create_purchase_order("west", "disruption:west", [
+                {"sku": "paper", "quantity": 100},
+            ])["order_id"]
+
+            class Script:
+                steps = iter([
+                    ("send_purchase_order", {"order_id": existing}),
+                    ("plan_orders", {}),
+                    ("create_purchase_order", {"supplier_id": "north", "request_key": "scenario:north",
+                                               "lines": [{"sku": "paper", "quantity": 100}]}),
+                    ("create_purchase_order", {"supplier_id": "north", "request_key": "disruption:north",
+                                               "lines": [{"sku": "paper", "quantity": 100}]}),
+                ])
+
+                def bind_tools(self, tools):
+                    return self
+
+                def invoke(self, messages):
+                    step = next(self.steps, None)
+                    if step is None:
+                        return AIMessage(content="No order changes made.")
+                    name, args = step
+                    return AIMessage(content="", tool_calls=[{
+                        "id": str(len(messages)), "type": "tool_call", "name": name, "args": args,
+                    }])
+
+            history = run_turn(service, Script(), InMemorySaver(), run_id=run, scenario="disruption",
+                               thread_id=new_thread_id("disruption"), prompt="Plan replenishment.",
+                               allow_order_writes=True, emit=lambda _: None)
+            failures = [msg.content for msg in history if isinstance(msg, ToolMessage) and msg.status == "error"]
+            self.assertEqual(len(failures), 3)
+            self.assertIn("No send was attempted", failures[0])
+            self.assertIn("disruption:north", failures[1])
+            self.assertIn("latest plan", failures[2])
+            [order] = service.list_existing_orders()
+            self.assertEqual((order["order_id"], order["status"]), (existing, "draft"))

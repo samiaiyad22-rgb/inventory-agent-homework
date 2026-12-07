@@ -141,7 +141,8 @@ def plan(snapshot: dict, demand: dict[str, Decimal], holding_rate: Decimal) -> d
         "planned_total": money(total),
         "budget_after_plan": money(available - total),
         "orders": [
-            {"supplier_id": supplier_id, "arrival": order.arrival.isoformat(),
+            {"supplier_id": supplier_id, "request_key": f"{state['scenario']}:{supplier_id}",
+             "arrival": order.arrival.isoformat(),
              "lines": [{"sku": offer.sku, "quantity": quantity, "unit_price": money(offer.price(quantity)),
                         "master_lead_days": offer.lead_days, "analysis_lead_days": offer.effective_lead_days}
                        for offer, quantity in order.lines], **order.cost.display()}

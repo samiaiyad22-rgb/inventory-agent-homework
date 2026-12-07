@@ -9,6 +9,10 @@ from .calculations import Offer, basket_cost, decimal, money, project_stockout, 
 from .planning import display_gaps, plan, scheduled_for
 
 
+class DecisionLogError(RuntimeError):
+    """Safe, actionable error for the decision-log tool."""
+
+
 def secret(name: str) -> str:
     value = os.environ.get(name)
     if value:
@@ -52,6 +56,15 @@ class InventoryService:
         try:
             return self._client.rpc(f"inventory_{name}", {"p_run_id": self._run_id, **params}).execute().data
         except Exception as error:
+            if name == "record_decision":
+                reason = {
+                    "PGRST202": "The decision RPC is missing from the PostgREST schema cache.",
+                    "42501": "The API role lacks permission to write the decision log.",
+                    "23514": "The reason must contain 1–4,000 characters.",
+                    "22023": "The scenario run is missing or stale. Refresh the run.",
+                }.get(getattr(error, "code", None),
+                      "Supabase did not confirm the decision write. Inspect the audit log before retrying.")
+                raise DecisionLogError(reason) from None
             if getattr(error, "code", None) == "22023":
                 raise ValueError("The database rejected the request. Check the run, order and current limits.") from None
             detail = " If writing, check the order or retry with the same key and payload before creating another."
@@ -89,10 +102,14 @@ class InventoryService:
         return [Offer.from_row(row) for row in snapshot["offers"] if row["sku"] == sku]
 
     def list_inventory(self, include_orders: bool = False) -> list[dict] | dict:
+        snapshot = self._snapshot()
         stock = [row | {"inventory_position": row["on_hand"] + row["on_order"]}
-                 for row in self._snapshot()["stock"]]
+                 for row in snapshot["stock"]]
         if include_orders:
-            return {"stock": stock, "orders": self.list_existing_orders()}
+            state = snapshot["state"]
+            return {"stock": stock, "orders": self.list_existing_orders(),
+                    "scenario": state["scenario"],
+                    "remaining_budget": money(decimal(state["budget"]) - decimal(snapshot["committed"]))}
         return stock
 
     def list_existing_orders(self) -> list[dict]:
@@ -312,4 +329,11 @@ class InventoryService:
         return self._rpc("cancel_order", p_order_id=str(UUID(str(order_id))), p_reason=reason)
 
     def log_decision(self, decision: str) -> dict:
-        return {"decision_id": str(self._rpc("record_decision", p_decision=decision))}
+        note = decision.strip()
+        if not 1 <= len(note) <= 4000:
+            raise DecisionLogError("The reason must contain 1–4,000 characters.")
+        result = self._rpc("record_decision", p_decision=note)
+        try:
+            return {"decision_id": str(UUID(str(result)))}
+        except ValueError:
+            raise DecisionLogError("Supabase returned no valid audit ID. Inspect the audit log before retrying.") from None

@@ -40,7 +40,7 @@ class SupplierOptionsInput(SkuInput):
 
 
 class InventoryInput(ToolInput):
-    include_orders: bool = Field(default=False, description="Include existing draft, sent and received orders.")
+    include_orders: bool = Field(default=False, description="Include existing orders and the current remaining budget.")
 
 
 class DemandInput(SkuInput):
@@ -76,7 +76,7 @@ class QuoteInput(BasketInput):
 
 class DraftInput(BasketInput):
     request_key: Annotated[str, Field(min_length=1, max_length=128,
-                                      description="Stable idempotency key; reuse for the same payload on retry.")]
+                                      description="Use the plan's request_key, e.g. disruption:west. Reuse it on retry.")]
 
 
 class SendInput(ToolInput):
@@ -109,7 +109,7 @@ def _tool(method: Callable, schema: type[ToolInput], description: str,
 def build_tools(service: InventoryService, order_guard: Callable | None = None) -> list[StructuredTool]:
     return [
         _tool(service.list_inventory, InventoryInput,
-              "Read active stock and trusted SKU limits. Set include_orders=true to inspect existing orders before writing."),
+              "Read active stock. Set include_orders=true for the current remaining budget and order IDs before writing."),
         _tool(service.get_sales_history, SkuInput,
               "Read daily sales and stable annotation IDs for one active SKU."),
         _tool(service.get_supplier_options, SupplierOptionsInput,
@@ -127,12 +127,12 @@ def build_tools(service: InventoryService, order_guard: Callable | None = None) 
         _tool(service.order_total_cost, QuoteInput,
               "Quote a supplier basket and optionally compare separate line orders and report savings. Creates no order."),
         _tool(service.plan_orders, PlanInput,
-              "Propose urgency-first baskets within budget, caps and deadline. Report deadline coverage and gaps before arrival."),
+              "Return eligible baskets and request keys, current budget, projected balance and remaining delivery gaps."),
         _tool(service.create_purchase_order, DraftInput,
-              "Create an idempotent simulated draft using the scenario:supplier key. Existing orders can be read with list_inventory.",
+              "Draft the planned supplier and quantities using its returned request_key. Use the returned order_id to send.",
               order_guard),
         _tool(service.send_purchase_order, SendInput,
-              "Mark a draft as sent in the simulation. Safe to repeat for the same order ID.",
+              "In a separate call, send using an order_id returned by a successful draft or order listing in this turn.",
               order_guard),
         _tool(service.cancel_purchase_order, CancelInput,
               "Cancel an existing draft or sent simulated order when the user authorizes cancellation. "

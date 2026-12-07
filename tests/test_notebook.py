@@ -52,7 +52,8 @@ class FakeData:
             self.sent = True
             data = self.order
         elif name == "inventory_planning_state":
-            data = {"stock": [{"sku": "paper", "on_hand": 160, "on_order": 0}]}
+            data = {"stock": [{"sku": "paper", "on_hand": 160, "on_order": 0}],
+                    "state": {"scenario": "disruption", "budget": "20000"}, "committed": "0"}
         else:
             raise AssertionError(name)
         return SimpleNamespace(execute=lambda: SimpleNamespace(data=data))

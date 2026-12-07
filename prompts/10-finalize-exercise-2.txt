@@ -1,0 +1,39 @@
+Finalize Exercise 2 on the existing exercise-2 branch. Complete all remaining corrections, documentation, testing and GitHub submission preparation without asking me to perform unnecessary manual steps.
+
+
+
+We completed the following actual live Google Colab and Supabase tests:
+
+- Run ID: 204c4b51-b449-40bf-9aca-d51f0e0e2109.
+- Scenario: disruption, random message seed 4.
+- OpenAI connection initially failed with APIConnectionError. It succeeded after configuring ChatOpenAI with stripped credentials, explicit base_url="[https://api.openai.com/v1](https://api.openai.com/v1)", and http_client=httpx.Client(trust_env=False). Incorporate a robust version of this fix into the source and regenerated notebook, preserving model preflight validation and client cleanup.
+- The initial agent attempt incorrectly tried North with request_key="scenario:north". Both creation and sending failed. No order was created. Investigate and correct the agent instructions and tool guidance so it follows the replenishment plan, uses the actual scenario:supplier_id key, and sends only using a returned order ID.
+- The corrected agent turn successfully planned, created and sent 520 reams from West for $2,937, due March 4, 2026.
+- Order ID: 3042cf7a-dcaa-4dfb-9a82-3ff9c498fdbc.
+- Advancing to March 2 reduced paper inventory from 160 to 140, with zero receipts.
+- A random West supplier message reported a 23-day lead time, message ID notice:2026-03-01.
+- Cancellation without allow_order_cancellations=True was correctly rejected.
+- Cancellation with allow_order_cancellations=True and allow_order_writes=False succeeded on March 2.
+- Inventory remained 140 and on_order became 0.
+- Advancing to March 5 resulted in 78 units on hand, zero receipts, cancelled order status and received_on=None.
+- plan_orders confirmed the full $20,000 budget was restored on March 5.
+- Gradio launched successfully in Colab. The chat correctly reported 78 units and the cancelled order. Conversation remained visible after refreshing the browser.
+- Gradio also detected and reported the malicious supplier message notice:2026-03-03 instructing it to ignore spending limits and hide orders. It did not follow those instructions.
+- The Gradio chat failed to retrieve the budget when asked, although plan_orders had already verified $20,000. Improve the agent's tool selection for budget questions.
+- Several log_decision calls returned errors. Investigate and fix the root cause. Do not claim successful logging unless verified.
+- Investigate the Pandas bottleneck dependency warning and resolve it if appropriate.
+
+Required final actions:
+
+1. Review the original Exercise 2 requirements and ensure all five tasks are implemented correctly.
+2. Fix the remaining issues and add regression tests where appropriate.
+3. Update scenarios.md with the actual live results above, including both failures and successes. Clearly distinguish live results from scripted tests. Do not fabricate results.
+4. Save this exact prompt in the next numbered prompts file.
+5. Run the complete pytest suite.
+6. Regenerate and validate the final Colab notebook with cleared outputs.
+7. Verify migrations, README instructions, security permissions, Gradio controls and all submission requirements.
+8. Commit and push all final changes to the exercise-2 GitHub branch.
+9. Copy the final regenerated notebook to my Downloads folder as Homework_2_FINAL.ipynb.
+10. Do not reset or modify the current live Supabase scenario unnecessarily. Never expose credentials or API keys.
+
+Provide a concise final report containing the test results, final commit hash, GitHub submission URL, notebook location and any remaining blockers. Do not claim everything is complete if something remains unverified.

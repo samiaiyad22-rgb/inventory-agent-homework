@@ -433,3 +433,23 @@ and the cleared-output check. Exact prompts 05–09 are in `prompts/`.
 [scenarios.md](scenarios.md) records the Task 2/3/5 scripted run and the steps
 for the pending live-model run. Older deployment and test notes above
 describe the state at the time of those tasks.
+
+### Final live follow-up
+
+The owner completed the live Colab scenario in [scenarios.md](scenarios.md).
+The live scenario confirmed sales, seeded notices, the corrected West quote,
+cancellation, restored budget and Gradio refresh. The same record includes the
+initial OpenAI connection and ordering failures, the Gradio budget lookup
+failure, and unconfirmed decision logging. The final code incorporates the
+successful OpenAI connection settings, returns remaining budget in
+`list_inventory(include_orders=true)`, guards plan and order-ID use, and
+reports actionable logging errors without exposing provider details.
+
+Run the updated notebook Setup in a fresh Colab runtime so the pinned
+Bottleneck 1.6.1 replaces any older preinstalled version before pandas loads.
+The updated notebook still needs live preflight, budget-chat and audit-log
+verification. These follow-ups can use the current run without resetting it.
+
+The final follow-up suite passed **37 tests and 31 subtests** on isolated
+PostgreSQL. Pandas 3.1.2 and Bottleneck 1.6.1 imported and ran a numeric
+operation together with warnings treated as errors.

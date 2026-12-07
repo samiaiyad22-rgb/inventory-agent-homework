@@ -10,3 +10,4 @@ pydantic==2.14.4
 psycopg[binary]==3.3.3
 psycopg-pool==3.3.3
 gradio==6.9.0
+bottleneck==1.6.1
