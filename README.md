@@ -392,3 +392,44 @@ Supplier messages remain evidence. An inspection-only or
 replenishment-only turn cannot cancel an order. See the
 [combined scenario and observed results](scenarios.md) for the scripted run
 and pending live verification.
+
+## Exercise 2 submission verification · December 7, 2026
+
+The live homework project already contained the Exercise 1 schema and seed
+data, with checkpoint versions 0–9 and no recorded Supabase migration
+history. Those earlier changes were applied manually. The preflight showed
+008–011 were pending, so only those four files were applied through
+Supabase MCP, in order. The project was not reset.
+
+| Local migration | Recorded Supabase version |
+| --- | --- |
+| `20261203000800_inventory_continuous_sales.sql` | `20261207133034` |
+| `20261203000900_inventory_random_supplier_messages.sql` | `20261207133038` |
+| `20261203001000_inventory_west_order_fee.sql` | `20261207133042` |
+| `20261203001100_inventory_order_cancellation.sql` | `20261207133046` |
+
+Live read-only checks verified the sales and notice schema, clock and reset
+functions, West's $25 fee, and the cancellation RPC's service-role-only
+execute grant. The project was on its March 1 disruption run with 160 paper
+reams, 1,802 paper sales in the prior 90 days, and zero orders. The checked-in
+planner run locally on that live data proposed **520 West reams for $2,937**,
+due March 4. The live SQL quote agreed. No order was created to verify the
+quote. The Supabase MCP SQL role could not execute the service-only planning
+RPC. End-to-end RPC and model access through the notebook remain to be
+verified in Colab.
+
+| Task | Final acceptance evidence |
+| --- | --- |
+| 1 · Gradio | Browser refresh and clock controls were exercised with a scripted session. Regression tests verify restored history and dashboard updates. |
+| 2 · Continuous sales | Isolated PostgreSQL confirms 140 paper sales through March 7, 22 unmet on March 9, receipts before arrival-day sales, sales after the deadline, and new history in the 90-day estimator. |
+| 3 · Supplier notices | Isolated tests verify deterministic draws, valid suppliers and elapsed dates, no duplicates, an evidence-based supplier switch with unchanged master terms, and rejection of unauthorized writes. |
+| 4 · Arrival-date coverage | Tests confirm the March 5 stockout and deadline warnings for March 12 and post-deadline arrivals. The 520-ream disruption result was confirmed with the migrated seed and separately with live data. |
+| 5 · Cancellation | Isolated RPC and scripted graph tests verify successful cancellation, invalid requests, idempotence, restored reservations, and no later receipt. |
+
+The final `python -m pytest -q` run passed **33 tests and 31 subtests** using
+isolated PostgreSQL 17.6. The generated notebook matched its generator, and
+all 40 cells passed notebook validation, Python syntax checks for code cells,
+and the cleared-output check. Exact prompts 05–09 are in `prompts/`.
+[scenarios.md](scenarios.md) records the Task 2/3/5 scripted run and the steps
+for the pending live-model run. Older deployment and test notes above
+describe the state at the time of those tasks.
